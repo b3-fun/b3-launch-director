@@ -335,6 +335,14 @@ def create_app(
                 range_header=range_header,
             )
         except B3IQAPIError as exc:
+            if exc.status_code in (401, 403):
+                refreshed_url = await api_client.get_render_artifact_url(artifact_id)
+                if refreshed_url:
+                    return RedirectResponse(
+                        url=refreshed_url,
+                        status_code=307,
+                        headers={"Cache-Control": "private, no-cache"},
+                    )
             status = exc.status_code if exc.status_code and 400 <= exc.status_code < 600 else 502
             return JSONResponse(status_code=status, content={"error": exc.to_dict()})
 
