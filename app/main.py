@@ -345,6 +345,10 @@ def create_app(
         api_client = _client(request)
         # Always redirect via a fresh signed URL (including on Range requests so <video> seeking works natively).
         refreshed_url = await api_client.get_render_artifact_url(artifact_id)
+        if not refreshed_url:
+            # In hosted B3IQ sandboxes where the service grant has render:run (without render:read),
+            # fall back to the signed direct_url returned when the Render job completed.
+            refreshed_url = _store(request).find_artifact_direct_url(artifact_id)
         if refreshed_url:
             return RedirectResponse(
                 url=refreshed_url,

@@ -399,3 +399,37 @@ class KitStore:
         with self._lock:
             cur = self._conn.execute("DELETE FROM kits WHERE id = ?", (kit_id,))
             return cur.rowcount > 0
+
+    def find_artifact_direct_url(self, artifact_id: str) -> str | None:
+        """Look up a stored signed direct_url for a Render artifact across saved kits."""
+        if not artifact_id:
+            return None
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT media_json FROM kits WHERE media_json IS NOT NULL AND media_json LIKE ? ORDER BY created_at DESC LIMIT 20",
+                (f"%{artifact_id}%",),
+            ).fetchall()
+
+        def _walk(node: Any) -> str | None:
+            if isinstance(node, dict):
+                if str(node.get("artifact_id") or node.get("id") or "") == artifact_id:
+                    for k in ("direct_url", "url"):
+                        val = str(node.get(k) or "").strip()
+                        if val.startswith(("https://", "http://")):
+                            return val
+                for v in node.values():
+                    found = _walk(v)
+                    if found:
+                        return found
+            elif isinstance(node, list):
+                for item in node:
+                    found = _walk(item)
+                    if found:
+                        return found
+            return None
+
+        for row in rows:
+            found = _walk(_loads(row["media_json"], None))
+            if found:
+                return found
+        return None
