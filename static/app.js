@@ -102,20 +102,21 @@
   const checklistItems = $("checklist-items");
   const auditDl = $("audit-dl");
 
-  // ── Theme Toggle (Modern Web Guidance two-state override) ─────────────────
+  // ── Theme Toggle (B3IQ Light Zinc default + Dark Zinc toggle) ─────────────
   const colorMeta = document.querySelector('meta[name="color-scheme"]');
-  const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
-  function getRenderedScheme() {
-    const content = colorMeta.getAttribute("content") || "dark";
-    if (content === "light" || content === "dark") return content;
-    return systemDark.matches ? "dark" : "light";
+  function applyTheme(mode) {
+    const normalized = mode === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = normalized;
+    if (colorMeta) colorMeta.setAttribute("content", normalized);
   }
 
+  applyTheme(document.documentElement.dataset.theme || "light");
+
   function applyThemeToggle() {
-    const current = getRenderedScheme();
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     const target = current === "dark" ? "light" : "dark";
-    colorMeta.setAttribute("content", target);
+    applyTheme(target);
     try {
       localStorage.setItem("color-scheme", target);
     } catch {
@@ -125,8 +126,8 @@
 
   themeToggle.addEventListener("click", applyThemeToggle);
   window.addEventListener("storage", (event) => {
-    if (event.key === "color-scheme") {
-      colorMeta.setAttribute("content", event.newValue || (systemDark.matches ? "dark" : "light"));
+    if (event.key === "color-scheme" && (event.newValue === "light" || event.newValue === "dark")) {
+      applyTheme(event.newValue);
     }
   });
 
