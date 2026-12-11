@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      document.querySelector('meta[name="color-scheme"]').content = saved || "dark";
+    } catch {}
+  </script>
+  <title>Launch Director — B3IQ</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Rail: Persisted SQLite History -->
+    <aside class="sidebar" id="sidebar" aria-label="Launch kit history">
+      <div class="sidebar-head">
+        <a class="brand-lockup" href="./" aria-label="B3IQ Launch Director Home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-copy">
+            <span class="brand-eyebrow">B3IQ // STUDIO</span>
+            <span class="brand-title">Launch Director</span>
+          </span>
+        </a>
+        <button type="button" class="icon-btn mobile-only" id="close-sidebar-btn" aria-label="Close history panel">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button type="button" class="btn btn-primary btn-block" id="new-kit-btn">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <span>New Launch Kit</span>
+          <kbd class="kbd-hint">⌘K</kbd>
+        </button>
+        <label class="search-field">
+          <span class="sr-only">Filter saved kits</span>
+          <input type="search" id="history-search" placeholder="Filter kits by name or URL…" autocomplete="off">
+        </label>
+      </div>
+
+      <div class="sidebar-meta">
+        <span class="eyebrow">SAVED KITS</span>
+        <span class="mono-pill" id="history-count">0</span>
+      </div>
+
+      <nav class="history-list" id="history-list" aria-label="Saved launch kits">
+        <div class="history-empty">No launch kits recorded yet.</div>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="runtime-row">
+          <span class="status-dot" id="health-dot" data-state="idle"></span>
+          <span class="mono-small" id="health-label">Checking gateway…</span>
+        </div>
+        <div class="runtime-sub mono-small" id="runtime-meta">0 external keys · SQLite WAL</div>
+      </div>
+    </aside>
+
+    <!-- Main Studio Surface -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="open-sidebar-btn" aria-label="Open history panel">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+          <div class="topbar-heading">
+            <span class="eyebrow" id="active-eyebrow">BROADCAST WORKBENCH</span>
+            <h1 class="topbar-title" id="active-title">URL to Launch Kit</h1>
+          </div>
+          <span class="status-pill" id="active-status" hidden>Idle</span>
+        </div>
+
+        <div class="topbar-right">
+          <a class="btn btn-neutral btn-sm" id="export-md-btn" href="#" download hidden>Export MD</a>
+          <a class="btn btn-neutral btn-sm" id="export-zip-btn" href="#" download hidden>Download ZIP</a>
+          <button type="button" class="btn btn-neutral btn-sm" id="toggle-trace-btn" aria-expanded="false" hidden>
+            Trace (<span id="trace-count">0</span>)
+          </button>
+          <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Toggle light/dark theme">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2a5.5 5.5 0 1 0 6.9 6.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="main-scroll" id="main-scroll">
+        <!-- Launcher Panel -->
+        <section class="launcher-module" id="launcher-section" aria-labelledby="launcher-heading">
+          <span class="corner-dot tl" aria-hidden="true"></span>
+          <span class="corner-dot tr" aria-hidden="true"></span>
+          <span class="corner-dot bl" aria-hidden="true"></span>
+          <span class="corner-dot br" aria-hidden="true"></span>
+
+          <div class="launcher-header">
+            <div>
+              <span class="eyebrow">DIRECTOR INPUT // ZERO EXTERNAL KEYS</span>
+              <h2 id="launcher-heading">Point at any product URL or GitHub repo</h2>
+              <p class="launcher-desc">
+                Scrapes live claims via B3IQ Browsers, benchmarks Hacker News threads via <code>io.b3os/hacker-news</code>, records an MP4/GIF tour + desktop/mobile captures via B3IQ Render, and drafts launch copy with <code>b3iq/default</code>.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="collapse-launcher-btn" hidden>Hide Form</button>
+          </div>
+
+          <form class="launcher-form" id="launch-form" novalidate>
+            <div class="form-row-primary">
+              <div class="field field-grow">
+                <label for="input-url">Product or GitHub URL</label>
+                <input
+                  id="input-url"
+                  name="url"
+                  type="url"
+                  required
+                  placeholder="https://b3iq.org or https://github.com/org/repo"
+                  autocomplete="url"
+                >
+              </div>
+              <div class="field field-submit">
+                <button type="submit" class="btn btn-primary btn-lg" id="submit-btn">
+                  <span class="btn-label">Build Launch Kit</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="preset-strip" aria-label="Sample targets">
+              <span class="mono-small muted">Quick targets:</span>
+              <button type="button" class="preset-chip" data-url="https://b3iq.org" data-name="B3IQ" data-audience="AI engineers deploying autonomous agents" data-goal="Open the homepage, highlight inference, sandboxes, and render capabilities, and scroll down to pricing and developer docs.">b3iq.org</button>
+              <button type="button" class="preset-chip" data-url="https://duckdb.org" data-name="DuckDB" data-audience="Data engineers and backend developers" data-goal="Show the DuckDB homepage headline, inspect the SQL quickstart snippet, and scroll through performance benchmarks and docs.">duckdb.org</button>
+              <button type="button" class="preset-chip" data-url="https://sqlite.org" data-name="SQLite" data-audience="Systems and full-stack developers" data-goal="Frame the SQLite overview page, show the documentation navigation, and highlight embedded reliability guarantees.">sqlite.org</button>
+            </div>
+
+            <div class="form-grid-secondary">
+              <div class="field">
+                <label for="input-name">Product Name <span class="opt">(optional)</span></label>
+                <input id="input-name" name="product_name" type="text" maxlength="120" placeholder="Auto-detected from page">
+              </div>
+              <div class="field">
+                <label for="input-audience">Target Audience <span class="opt">(optional)</span></label>
+                <input id="input-audience" name="audience" type="text" maxlength="240" placeholder="e.g. Backend engineers, SREs, indie makers">
+              </div>
+              <div class="field field-span-2">
+                <label for="input-goal">Demo Video Goal Prompt <span class="opt">(optional — auto-planned from scrape)</span></label>
+                <input
+                  id="input-goal"
+                  name="demo_goal"
+                  type="text"
+                  maxlength="480"
+                  placeholder="e.g. Open pricing, compare starter and pro plans, then jump to the API quickstart"
+                >
+              </div>
+            </div>
+
+            <div class="form-footer">
+              <label class="checkbox-control">
+                <input type="checkbox" id="input-record-video" name="record_video" checked>
+                <span>Record goal-planned MP4 &amp; GIF demo video via B3IQ Render</span>
+              </label>
+              <span class="form-error" id="form-error" role="alert"></span>
+            </div>
+          </form>
+        </section>
+
+        <!-- Error / Warning Banner -->
+        <section class="banner-stack" id="banner-stack" aria-live="polite"></section>
+
+        <!-- Live SSE Director Timeline -->
+        <section class="timeline-band" id="timeline-section" hidden aria-label="Live pipeline progress">
+          <div class="timeline-head">
+            <div class="timeline-title-wrap">
+              <span class="eyebrow">DIRECTOR PIPELINE</span>
+              <span class="mono-small" id="timeline-status-line">Waiting for events…</span>
+            </div>
+            <span class="mono-pill" id="timeline-pct">0%</span>
+          </div>
+          <div class="progress-rail" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <ol class="stage-grid" id="stage-grid">
+            <li class="stage-node" data-stage="scrape">
+              <span class="stage-index">01</span>
+              <div class="stage-body">
+                <span class="stage-name">Scrape Product</span>
+                <span class="stage-detail mono-small">POST /v1/vision/scrape</span>
+              </div>
+            </li>
+            <li class="stage-node" data-stage="hn_recon">
+              <span class="stage-index">02</span>
+              <div class="stage-body">
+                <span class="stage-name">HN Recon</span>
+                <span class="stage-detail mono-small">io.b3os/hacker-news</span>
+              </div>
+            </li>
+            <li class="stage-node" data-stage="render_media">
+              <span class="stage-index">03</span>
+              <div class="stage-body">
+                <span class="stage-name">Render Media</span>
+                <span class="stage-detail mono-small">MP4 · GIF · 2× PNG</span>
+              </div>
+            </li>
+            <li class="stage-node" data-stage="synthesize">
+              <span class="stage-index">04</span>
+              <div class="stage-body">
+                <span class="stage-name">Synthesize Kit</span>
+                <span class="stage-detail mono-small">b3iq/default + OG SVG</span>
+              </div>
+            </li>
+          </ol>
+          <div class="live-log" id="live-log" aria-live="polite"></div>
+        </section>
+
+        <!-- Expandable B3IQ API Trace Drawer -->
+        <section class="trace-drawer" id="trace-drawer" hidden aria-label="B3IQ API call trace">
+          <div class="trace-head">
+            <span class="eyebrow">B3IQ GATEWAY CALL TRACE</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="close-trace-btn">Close</button>
+          </div>
+          <div class="trace-list" id="trace-list"></div>
+        </section>
+
+        <!-- Studio Results Workspace -->
+        <div class="studio-results" id="studio-results" hidden>
+          <!-- Summary Strip -->
+          <section class="brief-band" aria-label="Product launch brief">
+            <div class="brief-main">
+              <div class="brief-meta-row">
+                <a class="mono-link" id="brief-url" href="#" target="_blank" rel="noopener noreferrer"></a>
+                <span class="mono-pill" id="brief-hygiene">Hygiene —</span>
+                <span class="mono-pill" id="brief-duration">—</span>
+              </div>
+              <p class="brief-summary" id="brief-summary"></p>
+              <div class="angle-callout">
+                <span class="eyebrow">POSITIONING WEDGE</span>
+                <p id="brief-angle"></p>
+              </div>
+            </div>
+            <div class="brief-kpis">
+              <div class="kpi-tile">
+                <span class="kpi-label">HN THREADS</span>
+                <span class="kpi-val" id="kpi-hn">0</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">SHOW HN LEN</span>
+                <span class="kpi-val" id="kpi-showhn">0/80</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">X THREAD</span>
+                <span class="kpi-val" id="kpi-xposts">0 posts</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">CHECKLIST</span>
+                <span class="kpi-val" id="kpi-checklist">0/0</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Broadcast Media Reel -->
+          <section class="media-reel" aria-label="Recorded product media reel">
+            <div class="section-bar">
+              <div>
+                <span class="eyebrow">BROADCAST MEDIA REEL</span>
+                <h2 class="section-title">Recorded Demo &amp; Visual Assets</h2>
+              </div>
+              <div class="segmented-bar" role="group" aria-label="Media asset selector" id="reel-switcher">
+                <button type="button" class="seg-btn" data-reel="video" aria-pressed="true">Demo Video</button>
+                <button type="button" class="seg-btn" data-reel="desktop" aria-pressed="false">Desktop 1440</button>
+                <button type="button" class="seg-btn" data-reel="mobile" aria-pressed="false">Mobile 390</button>
+                <button type="button" class="seg-btn" data-reel="og" aria-pressed="false">OG Card SVG</button>
+              </div>
+            </div>
+
+            <div class="reel-stage" id="reel-stage"></div>
+            <div class="reel-footer" id="reel-footer"></div>
+          </section>
+
+          <!-- Tabbed Copy Studio -->
+          <section class="copy-studio" aria-label="Launch copy studio">
+            <div class="section-bar">
+              <div>
+                <span class="eyebrow">COPY STUDIO</span>
+                <h2 class="section-title">Channel-Ready Drafts &amp; HN Matrix</h2>
+              </div>
+            </div>
+
+            <div class="tabs" id="copy-tabs">
+              <div class="tablist" role="tablist" aria-label="Launch kit sections">
+                <button type="button" role="tab" id="tab-showhn" aria-selected="true" tabindex="0" data-panel="panel-showhn">Show HN</button>
+                <button type="button" role="tab" id="tab-xthread" aria-selected="false" tabindex="-1" data-panel="panel-xthread">X Thread</button>
+                <button type="button" role="tab" id="tab-social" aria-selected="false" tabindex="-1" data-panel="panel-social">Product Hunt &amp; Social</button>
+                <button type="button" role="tab" id="tab-matrix" aria-selected="false" tabindex="-1" data-panel="panel-matrix">HN Competitor Matrix</button>
+                <button type="button" role="tab" id="tab-checklist" aria-selected="false" tabindex="-1" data-panel="panel-checklist">Checklist &amp; Audit</button>
+              </div>
+
+              <!-- Show HN Panel -->
+              <div role="tabpanel" id="panel-showhn" aria-labelledby="tab-showhn">
+                <div class="panel-inner">
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <div>
+                        <span class="eyebrow">SHOW HN SUBMISSION TITLE</span>
+                        <span class="char-meter" id="showhn-title-meter">0 / 80</span>
+                      </div>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="showhn-title-text" aria-label="Copy Show HN title">
+                          <span class="copy-label">Copy Title</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <div class="copy-surface mono-headline" id="showhn-title-text"></div>
+                  </div>
+
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <span class="eyebrow">FIRST COMMENT (MAKER NOTE)</span>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="showhn-body-text" aria-label="Copy Show HN maker comment">
+                          <span class="copy-label">Copy Comment</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="showhn-body-text"></pre>
+                  </div>
+
+                  <div class="tips-block">
+                    <span class="eyebrow">MAKER REPLY PLAYBOOK</span>
+                    <ul class="tips-list" id="showhn-tips-list"></ul>
+                  </div>
+                </div>
+              </div>
+
+              <!-- X Thread Panel -->
+              <div role="tabpanel" id="panel-xthread" aria-labelledby="tab-xthread" hidden="until-found">
+                <div class="panel-inner">
+                  <div class="panel-toolbar">
+                    <span class="mono-small muted" id="xthread-meta">0 posts · 280 char limit</span>
+                    <span class="copy">
+                      <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="xthread-full-source" aria-label="Copy full X thread">
+                        <span class="copy-label">Copy Full Thread</span>
+                      </button>
+                      <span class="tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre class="sr-only" id="xthread-full-source"></pre>
+                  <div class="thread-list" id="xthread-list"></div>
+                </div>
+              </div>
+
+              <!-- Social & PH Panel -->
+              <div role="tabpanel" id="panel-social" aria-labelledby="tab-social" hidden="until-found">
+                <div class="panel-inner social-stack">
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <div>
+                        <span class="eyebrow">PRODUCT HUNT TAGLINE</span>
+                        <span class="char-meter" id="ph-tagline-meter">0 / 60</span>
+                      </div>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="ph-tagline-text" aria-label="Copy Product Hunt tagline">
+                          <span class="copy-label">Copy Tagline</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <div class="copy-surface mono-headline" id="ph-tagline-text"></div>
+                  </div>
+
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <span class="eyebrow">PRODUCT HUNT MAKER COMMENT</span>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="ph-comment-text" aria-label="Copy Product Hunt maker comment">
+                          <span class="copy-label">Copy Comment</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="ph-comment-text"></pre>
+                  </div>
+
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <span class="eyebrow">LINKEDIN LAUNCH POST</span>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="linkedin-text" aria-label="Copy LinkedIn post">
+                          <span class="copy-label">Copy Post</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="linkedin-text"></pre>
+                  </div>
+
+                  <div class="copy-block">
+                    <div class="copy-block-head">
+                      <span class="eyebrow">RELEASE CHANGELOG BLURB</span>
+                      <span class="copy">
+                        <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="changelog-text" aria-label="Copy release changelog blurb">
+                          <span class="copy-label">Copy Blurb</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="changelog-text"></pre>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Competitor Matrix Panel -->
+              <div role="tabpanel" id="panel-matrix" aria-labelledby="tab-matrix" hidden="until-found">
+                <div class="panel-inner">
+                  <div tabindex="0" role="region" aria-labelledby="matrix-caption" class="table-wrapper">
+                    <table class="matrix-table">
+                      <caption id="matrix-caption" class="sr-only">Competitive positioning matrix grounded in Hacker News discussions</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Competitor / Approach</th>
+                          <th scope="col">HN Signal</th>
+                          <th scope="col">Strength</th>
+                          <th scope="col">Pain / Gap</th>
+                          <th scope="col">Our Edge</th>
+                        </tr>
+                      </thead>
+                      <tbody id="matrix-tbody"></tbody>
+                    </table>
+                  </div>
+
+                  <details class="hn-raw-details">
+                    <summary>Source Hacker News threads (<span id="hn-raw-count">0</span>)</summary>
+                    <ul class="hn-thread-list" id="hn-raw-list"></ul>
+                  </details>
+                </div>
+              </div>
+
+              <!-- Checklist & Hygiene Audit Panel -->
+              <div role="tabpanel" id="panel-checklist" aria-labelledby="tab-checklist" hidden="until-found">
+                <div class="panel-inner checklist-grid">
+                  <div>
+                    <div class="checklist-head">
+                      <span class="eyebrow">LAUNCH EXECUTION CHECKLIST</span>
+                      <span class="mono-small" id="checklist-progress-label">0 of 0 complete</span>
+                    </div>
+                    <ul class="checklist-items" id="checklist-items"></ul>
+                  </div>
+
+                  <div class="audit-column">
+                    <span class="eyebrow">COPY HYGIENE AUDIT</span>
+                    <dl class="audit-dl" id="audit-dl"></dl>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>

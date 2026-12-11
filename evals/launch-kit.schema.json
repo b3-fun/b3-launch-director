@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Launch Director Eval Output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "product_name",
+    "product_summary",
+    "positioning_angle",
+    "demo_goal",
+    "show_hn",
+    "x_thread",
+    "social_blurbs",
+    "competitor_matrix",
+    "launch_checklist",
+    "hygiene",
+    "og_svg_valid"
+  ],
+  "properties": {
+    "product_name": { "type": "string", "minLength": 1 },
+    "product_summary": { "type": "string", "minLength": 20 },
+    "positioning_angle": { "type": "string", "minLength": 15 },
+    "demo_goal": { "type": "string", "minLength": 10, "maxLength": 500 },
+    "show_hn": {
+      "type": "object",
+      "required": ["title", "body", "char_count", "first_comment_tips"],
+      "properties": {
+        "title": { "type": "string", "minLength": 12, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 80 },
+        "char_count": { "type": "integer", "minimum": 12, "maximum": 80 },
+        "first_comment_tips": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "minLength": 5 }
+        }
+      }
+    },
+    "x_thread": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["index", "text", "char_count", "media_hint"],
+        "properties": {
+          "index": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string", "minLength": 20, "maxLength": 280 },
+          "char_count": { "type": "integer", "minimum": 20, "maximum": 280 },
+          "media_hint": { "type": "string" }
+        }
+      }
+    },
+    "social_blurbs": {
+      "type": "object",
+      "required": [
+        "product_hunt_tagline",
+        "product_hunt_maker_comment",
+        "linkedin_post",
+        "changelog_blurb"
+      ],
+      "properties": {
+        "product_hunt_tagline": { "type": "string", "minLength": 8, "maxLength": 60 },
+        "product_hunt_maker_comment": { "type": "string", "minLength": 40 },
+        "linkedin_post": { "type": "string", "minLength": 40 },
+        "changelog_blurb": { "type": "string", "minLength": 30 }
+      }
+    },
+    "competitor_matrix": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["competitor", "hn_signal", "strength", "gap_or_pain", "our_edge"],
+        "properties": {
+          "competitor": { "type": "string", "minLength": 1 },
+          "hn_signal": { "type": "string", "minLength": 5 },
+          "strength": { "type": "string", "minLength": 5 },
+          "gap_or_pain": { "type": "string", "minLength": 5 },
+          "our_edge": { "type": "string", "minLength": 5 },
+          "hn_url": { "type": "string" }
+        }
+      }
+    },
+    "launch_checklist": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["id", "phase", "task", "detail", "done"],
+        "properties": {
+          "id": { "type": "string" },
+          "phase": { "type": "string" },
+          "task": { "type": "string" },
+          "detail": { "type": "string" },
+          "done": { "type": "boolean" }
+        }
+      }
+    },
+    "hygiene": {
+      "type": "object",
+      "required": ["score", "show_hn_within_limit", "x_posts_within_limit", "cliche_hits"],
+      "properties": {
+        "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "show_hn_within_limit": { "type": "boolean" },
+        "x_posts_within_limit": { "type": "boolean" },
+        "cliche_hits": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "og_svg_valid": { "type": "boolean" }
+  }
+}
