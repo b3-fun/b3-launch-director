@@ -1,4 +1,4 @@
-/* B3IQ Launch Director — Studio Workbench Client */
+/* B3IQ Launch Director — B3IQ v3 Studio Workbench Client */
 (() => {
   "use strict";
 
@@ -28,12 +28,10 @@
   const historySearch = $("history-search");
   const historyList = $("history-list");
   const historyCount = $("history-count");
-  const healthDot = $("health-dot");
-  const healthLabel = $("health-label");
-  const runtimeMeta = $("runtime-meta");
+  const healthPill = $("health-pill");
 
-  const activeEyebrow = $("active-eyebrow");
   const activeTitle = $("active-title");
+  const activeLead = $("active-lead");
   const activeStatus = $("active-status");
   const exportMdBtn = $("export-md-btn");
   const exportZipBtn = $("export-zip-btn");
@@ -65,15 +63,14 @@
   const closeTraceBtn = $("close-trace-btn");
 
   const studioResults = $("studio-results");
-  const briefUrl = $("brief-url");
-  const briefHygiene = $("brief-hygiene");
-  const briefDuration = $("brief-duration");
-  const briefSummary = $("brief-summary");
-  const briefAngle = $("brief-angle");
-  const kpiHn = $("kpi-hn");
+  const kpiHygiene = $("kpi-hygiene");
+  const kpiHygieneSub = $("kpi-hygiene-sub");
   const kpiShowhn = $("kpi-showhn");
+  const kpiShowhnSub = $("kpi-showhn-sub");
   const kpiXposts = $("kpi-xposts");
-  const kpiChecklist = $("kpi-checklist");
+  const kpiXpostsSub = $("kpi-xposts-sub");
+  const kpiMedia = $("kpi-media");
+  const kpiMediaSub = $("kpi-media-sub");
 
   const reelSwitcher = $("reel-switcher");
   const reelStage = $("reel-stage");
@@ -81,6 +78,11 @@
 
   const showhnTitleMeter = $("showhn-title-meter");
   const showhnTitleText = $("showhn-title-text");
+  const briefAngle = $("brief-angle");
+  const xpostPreviewBlock = $("xpost-preview-block");
+  const xpostPreviewMeter = $("xpost-preview-meter");
+  const xpostPreviewText = $("xpost-preview-text");
+  const jumpXthreadBtn = $("jump-xthread-btn");
   const showhnBodyText = $("showhn-body-text");
   const showhnTipsList = $("showhn-tips-list");
 
@@ -91,16 +93,30 @@
   const phTaglineMeter = $("ph-tagline-meter");
   const phTaglineText = $("ph-tagline-text");
   const phCommentText = $("ph-comment-text");
-  const linkedinText = $("linkedin-text");
   const changelogText = $("changelog-text");
+  const linkedinText = $("linkedin-text");
+  const briefSummary = $("brief-summary");
 
+  const matrixSection = $("matrix-section");
+  const hnContextPill = $("hn-context-pill");
   const matrixTbody = $("matrix-tbody");
+  const hnRawDetails = $("hn-raw-details");
   const hnRawCount = $("hn-raw-count");
   const hnRawList = $("hn-raw-list");
 
   const checklistProgressLabel = $("checklist-progress-label");
   const checklistItems = $("checklist-items");
   const auditDl = $("audit-dl");
+
+  // ── SVG Icon Snippets (12px for status pills, 13px for buttons) ───────────
+  const ICON_CIRCLE_CHECK =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
+  const ICON_ALERT_CIRCLE =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  const ICON_DOWNLOAD =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>';
+  const ICON_COPY =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 
   // ── Theme Toggle (B3IQ Light Zinc default + Dark Zinc toggle) ─────────────
   const colorMeta = document.querySelector('meta[name="color-scheme"]');
@@ -119,9 +135,7 @@
     applyTheme(target);
     try {
       localStorage.setItem("color-scheme", target);
-    } catch {
-      // Storage unavailable (private browsing)
-    }
+    } catch {}
   }
 
   themeToggle.addEventListener("click", applyThemeToggle);
@@ -177,6 +191,10 @@
       if (owner) selectTab(owner);
     });
   }
+
+  jumpXthreadBtn.addEventListener("click", () => {
+    selectTab($("tab-xthread"), { focus: false });
+  });
 
   // ── Copy Buttons (Invoker Commands + Fallback + VoiceOver Live Region) ────
   const copyTimers = new WeakMap();
@@ -276,7 +294,7 @@
   function formatDuration(ms) {
     if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
     if (ms < 1000) return `${Math.round(ms)} ms`;
-    return `${(ms / 1000).toFixed(1)} s`;
+    return `${(ms / 1000).toFixed(1)}s`;
   }
 
   function formatBytes(bytes) {
@@ -312,12 +330,19 @@
     try {
       const res = await fetch("./healthz");
       const data = await res.json();
-      healthDot.dataset.state = data.ok ? "ok" : "error";
-      healthLabel.textContent = data.demo_mode ? "Demo mode (offline)" : "B3IQ gateway ready";
-      runtimeMeta.textContent = `${data.model || "b3os/default"} · SQLite ${data.db || "ok"}`;
+      if (!data.ok) {
+        healthPill.dataset.tone = "error";
+        healthPill.innerHTML = `${ICON_ALERT_CIRCLE}Offline`;
+      } else if (data.demo_mode) {
+        healthPill.dataset.tone = "warning";
+        healthPill.textContent = "Demo";
+      } else {
+        healthPill.dataset.tone = "success";
+        healthPill.innerHTML = '<span class="b3-live-dot" aria-hidden="true"></span>Live';
+      }
     } catch {
-      healthDot.dataset.state = "error";
-      healthLabel.textContent = "Service unreachable";
+      healthPill.dataset.tone = "error";
+      healthPill.innerHTML = `${ICON_ALERT_CIRCLE}Offline`;
     }
   }
 
@@ -329,16 +354,14 @@
       const data = await res.json();
       state.kits = data.items || [];
       renderHistory();
-    } catch {
-      // Keep existing list on transient error
-    }
+    } catch {}
   }
 
   function renderHistory() {
     historyCount.textContent = String(state.kits.length);
     if (!state.kits.length) {
       historyList.innerHTML = `<div class="history-empty">${
-        state.filterQuery ? "No matching launch kits." : "No launch kits recorded yet."
+        state.filterQuery ? "No matching launch kits." : "No launch kits saved yet."
       }</div>`;
       return;
     }
@@ -349,19 +372,28 @@
         const isActive = item.id === activeId;
         const host = formatHost(item.url);
         const rel = formatRelTime(item.created_at);
-        const badge = item.hygiene_score != null ? ` · ${item.hygiene_score}` : "";
+        let rightBadge = "";
+        if (item.status === "completed" && item.hygiene_score != null) {
+          rightBadge = `<span class="b3-pill history-score tabular-nums" data-tone="quiet" title="Copy hygiene score">${escapeHtml(item.hygiene_score)}</span>`;
+        } else if (item.status === "running" || item.status === "queued") {
+          rightBadge = '<span class="b3-pill history-score" data-tone="brand">Running</span>';
+        } else if (item.status === "failed") {
+          rightBadge = `<span class="b3-pill history-score" data-tone="error">${ICON_ALERT_CIRCLE}Failed</span>`;
+        }
         return `
           <div class="history-item${isActive ? " active" : ""}" data-id="${escapeHtml(item.id)}">
-            <button type="button" class="history-select" data-action="select" data-id="${escapeHtml(item.id)}">
-              <span class="history-top">
-                <span class="status-dot" data-state="${escapeHtml(item.status)}"></span>
+            <button type="button" class="history-select" data-action="select" data-id="${escapeHtml(item.id)}"${isActive ? ' aria-current="page"' : ""}>
+              <span class="history-text">
                 <span class="history-name">${escapeHtml(item.product_name)}</span>
+                <span class="history-sub">${escapeHtml(host)} · ${escapeHtml(rel)}</span>
               </span>
-              <span class="history-sub">${escapeHtml(host)} · ${escapeHtml(rel)}${escapeHtml(badge)}</span>
+              <span class="history-right">${rightBadge}</span>
             </button>
             <button type="button" class="history-del" data-action="delete" data-id="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.product_name)}" title="Delete kit">
-              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                <path d="M3 4h8M5.5 4V2.8h3V4M4.3 4l.5 7.5h4.4L9.7 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="square"/>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6h18"/>
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
               </svg>
             </button>
           </div>
@@ -399,9 +431,7 @@
         showNewKitLauncher();
       }
       await loadHistory();
-    } catch {
-      // Ignore network error
-    }
+    } catch {}
   }
 
   // ── Launcher Form & Presets ───────────────────────────────────────────────
@@ -410,8 +440,8 @@
     launcherSection.hidden = false;
     collapseLauncherBtn.hidden = !state.activeKit;
     if (!state.activeKit) {
-      activeEyebrow.textContent = "BROADCAST WORKBENCH";
-      activeTitle.textContent = "URL to Launch Kit";
+      activeTitle.textContent = "New launch kit";
+      activeLead.textContent = "Turn any product URL or repository into a demo reel, Show HN draft, and launch kit.";
       activeStatus.hidden = true;
       exportMdBtn.hidden = true;
       exportZipBtn.hidden = true;
@@ -457,7 +487,7 @@
     }
 
     submitBtn.disabled = true;
-    submitBtn.querySelector(".btn-label").textContent = "Starting Director…";
+    submitBtn.querySelector(".btn-label").textContent = "Starting…";
 
     try {
       const res = await fetch("./api/kits", {
@@ -490,7 +520,7 @@
       formError.textContent = `Could not start launch kit: ${err.message}`;
     } finally {
       submitBtn.disabled = false;
-      submitBtn.querySelector(".btn-label").textContent = "Build Launch Kit";
+      submitBtn.querySelector(".btn-label").textContent = "Build launch kit";
     }
   });
 
@@ -514,7 +544,7 @@
       synthesize: "idle",
     };
     liveLog.innerHTML = "";
-    updateProgress(5, "Connecting to live director stream…");
+    updateProgress(5, "Connecting to live launch stream…");
     applyStageStyles();
   }
 
@@ -576,7 +606,7 @@
         applyStageStyles();
         updateProgress(100, p.message || "Launch kit ready");
         stopStream();
-        openKit(kitId, { keepTimeline: true });
+        openKit(kitId, { keepTimeline: false });
         loadHistory();
       } else if (ev.event_type === "kit.failed") {
         if (stage in state.stageStates) state.stageStates[stage] = "error";
@@ -599,13 +629,11 @@
     }
 
     es.onerror = () => {
-      // Browser auto-reconnects unless stream closed cleanly; polling fallback keeps progress live
       if (es.readyState === EventSource.CLOSED && state.activeKit && ["completed", "failed"].includes(state.activeKit.status)) {
         stopStream();
       }
     };
 
-    // Lightweight polling fallback so live runs never stall behind buffering proxies
     state.pollTimer = setInterval(async () => {
       if (!state.activeKit || state.activeKit.id !== kitId) {
         stopStream();
@@ -626,12 +654,10 @@
           applyStageStyles();
           stopStream();
           state.activeKit = fresh;
-          renderKitWorkspace(fresh, { keepTimeline: true });
+          renderKitWorkspace(fresh, { keepTimeline: fresh.status === "failed" });
           await loadHistory();
         }
-      } catch {
-        // Ignore transient poll errors
-      }
+      } catch {}
     }, 2500);
   }
 
@@ -650,9 +676,7 @@
       } else {
         stopStream();
       }
-    } catch {
-      // Ignore transient error
-    }
+    } catch {}
   }
 
   function renderBanners(kit) {
@@ -660,23 +684,21 @@
     if (kit.demo_mode) {
       items.push({
         kind: "warning",
-        title: "DEMO_MODE=1 active (offline preview)",
-        detail: "Offline SVG/copy fixtures are shown. Disable DEMO_MODE against B3IQ to record real MP4/GIF renders and live HN queries.",
+        title: "Demo mode active (offline preview)",
+        detail: "Offline SVG and copy fixtures are shown. Run in live mode to record real MP4 walkthroughs and live HN research.",
       });
     }
     if (kit.error) {
       items.push({
         kind: "error",
         title: kit.error.message || "Launch kit failed",
-        detail: `${kit.error.stage || "director"} · ${kit.error.endpoint || ""} · ${kit.error.code || "error"}${
-          kit.error.detail && kit.error.detail !== kit.error.message ? ` — ${kit.error.detail}` : ""
-        }`,
+        detail: `${kit.error.stage || "pipeline"} · ${kit.error.detail || kit.error.code || "error"}`,
       });
     }
     for (const w of kit.warnings || []) {
       items.push({
         kind: "warning",
-        title: `Partial warning (${w.stage || "pipeline"})`,
+        title: `Partial notice (${w.stage || "pipeline"})`,
         detail: w.message || w.detail || JSON.stringify(w),
       });
     }
@@ -697,15 +719,17 @@
     traceCount.textContent = String(rows.length);
     toggleTraceBtn.hidden = rows.length === 0;
     traceList.innerHTML = rows
-      .map(
-        (entry) => `
+      .map((entry) => {
+        const st = entry.status || "ok";
+        const tone = st === "ok" ? "success" : st === "error" ? "error" : "warning";
+        return `
           <div class="trace-row">
-            <span class="trace-badge ${escapeHtml(entry.status || "ok")}">${escapeHtml(entry.stage || "step")}</span>
-            <span><strong>${escapeHtml(entry.endpoint || "")}</strong> — ${escapeHtml(entry.detail || "")}</span>
-            <span style="text-align:right">${escapeHtml(formatDuration(entry.duration_ms))}</span>
+            <span class="b3-pill" data-tone="${tone}">${escapeHtml(entry.stage || "step")}</span>
+            <span><span class="trace-endpoint">${escapeHtml(entry.endpoint || "")}</span>${entry.detail ? ` — ${escapeHtml(entry.detail)}` : ""}</span>
+            <span class="b3-label tabular-nums" style="text-align:right">${escapeHtml(formatDuration(entry.duration_ms))}</span>
           </div>
-        `
-      )
+        `;
+      })
       .join("");
   }
 
@@ -721,11 +745,40 @@
   });
 
   function renderKitWorkspace(kit, { resetTimeline: shouldReset = false, keepTimeline = false } = {}) {
-    activeEyebrow.textContent = `LAUNCH KIT // ${kit.id}`;
-    activeTitle.textContent = kit.product_name || formatHost(kit.url);
+    const productName = kit.product_name || formatHost(kit.url);
+    const targetUrl = kit.final_url || kit.url || "";
+    const host = formatHost(targetUrl);
+    const hygiene = kit.hygiene || {};
+
+    activeTitle.textContent = productName;
+
+    // Status pill with 12px SVG icon for static states (NO dot for completed!)
     activeStatus.hidden = false;
-    activeStatus.dataset.state = kit.status;
-    activeStatus.textContent = kit.status;
+    if (kit.status === "completed") {
+      activeStatus.dataset.tone = "success";
+      activeStatus.innerHTML = `${ICON_CIRCLE_CHECK}Ready`;
+    } else if (kit.status === "failed") {
+      activeStatus.dataset.tone = "error";
+      activeStatus.innerHTML = `${ICON_ALERT_CIRCLE}Failed`;
+    } else {
+      activeStatus.dataset.tone = "brand";
+      activeStatus.textContent = kit.status === "queued" ? "Queued" : "Running";
+    }
+
+    // Clean single-line sText lead (zero raw kit_d34e... IDs!)
+    const leadParts = [];
+    if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+      leadParts.push(`<a href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(host)}</a>`);
+    } else if (host) {
+      leadParts.push(escapeHtml(host));
+    }
+    if (hygiene.score != null) {
+      leadParts.push(`Hygiene ${escapeHtml(hygiene.score)}/100`);
+    }
+    if (kit.duration_ms != null) {
+      leadParts.push(`Generated in ${escapeHtml(formatDuration(kit.duration_ms))}`);
+    }
+    activeLead.innerHTML = leadParts.join(" · ") || "Preparing launch kit…";
 
     const isDone = kit.status === "completed" && Boolean(kit.kit);
     exportMdBtn.hidden = !isDone;
@@ -755,28 +808,38 @@
 
     studioResults.hidden = false;
     const bundle = kit.kit;
-    const hygiene = kit.hygiene || {};
-    const hnStories = kit.hn?.stories || [];
+    const showHnTitle = bundle.show_hn?.title || "";
+    const showHnLen = bundle.show_hn?.char_count ?? showHnTitle.length;
+    const xPosts = bundle.x_thread || [];
+    const maxXChars = Math.max(0, ...xPosts.map((p) => (p.text || "").length));
+    const clicheHits = hygiene.cliche_hits || [];
 
-    briefUrl.href = kit.final_url || kit.url;
-    briefUrl.textContent = kit.final_url || kit.url;
-    briefHygiene.textContent = `Hygiene ${hygiene.score ?? "—"}/100`;
-    briefDuration.textContent = formatDuration(kit.duration_ms);
-    briefSummary.textContent = bundle.product_summary || "";
-    briefAngle.textContent = bundle.positioning_angle || "";
+    // Compute captured media assets cleanly (never show dead HN THREADS: 0 or CHECKLIST: 0/8!)
+    const media = kit.media || {};
+    const hasVideo = Boolean(media.video?.mp4_url || media.video?.poster_url);
+    const pngCount = (media.desktop_screenshot?.url ? 1 : 0) + (media.mobile_screenshot?.url ? 1 : 0);
+    const totalAssets = (hasVideo ? 1 : 0) + pngCount + 1; // +1 for always-available OG SVG
+    const assetParts = [];
+    if (hasVideo) assetParts.push("Video");
+    if (pngCount > 0) assetParts.push(`${pngCount} PNG`);
+    assetParts.push("OG card");
 
-    const checklist = bundle.launch_checklist || [];
-    const doneCount = checklist.filter((c) => c.done).length;
-    kpiHn.textContent = String(hnStories.length);
-    kpiShowhn.textContent = `${bundle.show_hn?.char_count ?? (bundle.show_hn?.title || "").length}/80`;
-    kpiXposts.textContent = `${(bundle.x_thread || []).length} posts`;
-    kpiChecklist.textContent = `${doneCount}/${checklist.length}`;
+    kpiHygiene.textContent = hygiene.score != null ? `${hygiene.score}/100` : "—";
+    kpiHygieneSub.textContent = clicheHits.length === 0 ? "0 clichés detected" : `${clicheHits.length} clichés flagged`;
+
+    kpiShowhn.textContent = `${showHnLen} / 80`;
+    kpiShowhnSub.textContent = showHnLen <= 80 ? "Within 80-char HN limit" : "Exceeds 80-char limit";
+
+    kpiXposts.textContent = `${xPosts.length} posts`;
+    kpiXpostsSub.textContent = `Max ${maxXChars} / 280 chars`;
+
+    kpiMedia.textContent = `${totalAssets} ${totalAssets === 1 ? "asset" : "assets"}`;
+    kpiMediaSub.textContent = assetParts.join(" · ");
 
     // Select default reel asset sensibly
-    const video = kit.media?.video || {};
-    if (video.mp4_url || video.poster_url) {
+    if (hasVideo) {
       state.activeReel = "video";
-    } else if (kit.media?.desktop_screenshot?.url) {
+    } else if (media.desktop_screenshot?.url) {
       state.activeReel = "desktop";
     } else {
       state.activeReel = "og";
@@ -785,12 +848,12 @@
     renderCopyStudio(kit);
   }
 
-  // ── Media Reel Renderer ───────────────────────────────────────────────────
+  // ── Media Reel Renderer (single crisp un-nested frame) ────────────────────
   function renderReel() {
     const kit = state.activeKit;
     if (!kit) return;
 
-    for (const btn of reelSwitcher.querySelectorAll(".seg-btn")) {
+    for (const btn of reelSwitcher.querySelectorAll("button[data-reel]")) {
       btn.setAttribute("aria-pressed", String(btn.dataset.reel === state.activeReel));
     }
 
@@ -823,24 +886,21 @@
           video.status === "skipped"
             ? "Video recording was disabled for this run."
             : video.error?.detail || video.error?.message || "No demo video artifact was produced for this run.";
-        reelStage.innerHTML = `<div class="reel-empty"><strong>Demo Video (${escapeHtml(video.status || "unavailable")})</strong><p>${escapeHtml(reason)}</p></div>`;
+        reelStage.innerHTML = `<div class="b3-well reel-empty"><strong>Demo video unavailable</strong><span>${escapeHtml(reason)}</span></div>`;
       }
 
       const metaParts = [];
       if (video.width && video.height) metaParts.push(`${video.width}×${video.height}`);
       if (video.fps) metaParts.push(`${video.fps} fps`);
       if (video.duration_ms) metaParts.push(formatDuration(video.duration_ms));
-      const metaText = metaParts.join(" · ") || `Goal: ${video.goal || kit.demo_goal || "Auto-planned"}`;
+      const metaText = metaParts.join(" · ") || "Recorded walkthrough";
 
       const actionLinks = [];
       if (video.mp4_url) {
-        actionLinks.push(`<a class="btn btn-neutral btn-sm" href="${escapeHtml(video.mp4_url)}" download>Download MP4</a>`);
+        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.mp4_url)}" download>${ICON_DOWNLOAD}<span>MP4</span></a>`);
       }
       if (video.gif_url) {
-        actionLinks.push(`<a class="btn btn-neutral btn-sm" href="${escapeHtml(video.gif_url)}" download>Download GIF</a>`);
-      }
-      if (video.direct_mp4_url && video.direct_mp4_url.startsWith("http")) {
-        actionLinks.push(`<a class="btn btn-ghost btn-sm" href="${escapeHtml(video.direct_mp4_url)}" target="_blank" rel="noopener noreferrer">Open Signed URL</a>`);
+        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.gif_url)}" download>${ICON_DOWNLOAD}<span>GIF</span></a>`);
       }
 
       const beats = Array.isArray(video.beats) ? video.beats : [];
@@ -849,7 +909,7 @@
             .map(
               (b, i) => `
                 <div class="beat-chip">
-                  <strong>BEAT ${i + 1}${b.title ? ` · ${escapeHtml(b.title)}` : ""}</strong>
+                  <strong>Beat ${i + 1}${b.title ? ` · ${escapeHtml(b.title)}` : ""}</strong>
                   <span>${escapeHtml(b.say || "")}</span>
                 </div>
               `
@@ -858,7 +918,7 @@
         : "";
 
       reelFooter.innerHTML = `
-        <span class="mono-small muted">${escapeHtml(metaText)}</span>
+        <span class="b3-label tabular-nums">${escapeHtml(metaText)}</span>
         <div class="reel-actions">${actionLinks.join("")}</div>
         ${beatsHtml}
       `;
@@ -877,12 +937,13 @@
           });
         }
       } else {
-        reelStage.innerHTML = `<div class="reel-empty">Desktop screenshot unavailable (${escapeHtml(desktop.error?.message || desktop.status || "none")}).</div>`;
+        reelStage.innerHTML = `<div class="b3-well reel-empty">Desktop screenshot unavailable.</div>`;
       }
+      const sizeStr = formatBytes(desktop.bytes);
       reelFooter.innerHTML = `
-        <span class="mono-small muted">${desktop.width || 1440}×${desktop.height || 900} ${escapeHtml(desktop.format || "png")} ${escapeHtml(formatBytes(desktop.bytes))}</span>
+        <span class="b3-label tabular-nums">${desktop.width || 1440}×${desktop.height || 900} PNG${sizeStr ? ` · ${escapeHtml(sizeStr)}` : ""}</span>
         <div class="reel-actions">
-          ${desktop.url ? `<a class="btn btn-neutral btn-sm" href="${escapeHtml(desktop.url)}" download="desktop-1440.png">Download Desktop PNG</a>` : ""}
+          ${desktop.url ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(desktop.url)}" download="desktop-1440.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
         </div>
       `;
       return;
@@ -890,7 +951,7 @@
 
     if (state.activeReel === "mobile") {
       if (mobile.url) {
-        reelStage.innerHTML = `<img id="reel-mobile-img" class="mobile-frame" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}">`;
+        reelStage.innerHTML = `<img id="reel-mobile-img" class="reel-contain" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}">`;
         const imgEl = document.getElementById("reel-mobile-img");
         if (imgEl && mobile.proxy_url && mobile.proxy_url !== mobile.url) {
           imgEl.addEventListener("error", () => {
@@ -900,24 +961,25 @@
           });
         }
       } else {
-        reelStage.innerHTML = `<div class="reel-empty">Mobile screenshot unavailable (${escapeHtml(mobile.error?.message || mobile.status || "none")}).</div>`;
+        reelStage.innerHTML = `<div class="b3-well reel-empty">Mobile screenshot unavailable.</div>`;
       }
+      const sizeStr = formatBytes(mobile.bytes);
       reelFooter.innerHTML = `
-        <span class="mono-small muted">${mobile.width || 390}×${mobile.height || 844} ${escapeHtml(mobile.format || "png")} ${escapeHtml(formatBytes(mobile.bytes))}</span>
+        <span class="b3-label tabular-nums">${mobile.width || 390}×${mobile.height || 844} PNG${sizeStr ? ` · ${escapeHtml(sizeStr)}` : ""}</span>
         <div class="reel-actions">
-          ${mobile.url ? `<a class="btn btn-neutral btn-sm" href="${escapeHtml(mobile.url)}" download="mobile-390.png">Download Mobile PNG</a>` : ""}
+          ${mobile.url ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(mobile.url)}" download="mobile-390.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
         </div>
       `;
       return;
     }
 
     // OG Card SVG
-    reelStage.innerHTML = `<img src="${escapeHtml(ogUrl)}" alt="Generated 1200x630 Open Graph preview card for ${escapeHtml(kit.product_name)}">`;
+    reelStage.innerHTML = `<img class="reel-contain" src="${escapeHtml(ogUrl)}" alt="Generated 1200x630 Open Graph preview card for ${escapeHtml(kit.product_name)}">`;
     reelFooter.innerHTML = `
-      <span class="mono-small muted">1200×630 SVG · Industrial Open Graph Social Preview Card</span>
+      <span class="b3-label tabular-nums">1200×630 SVG · Open Graph social preview</span>
       <div class="reel-actions">
-        <a class="btn btn-neutral btn-sm" href="${escapeHtml(ogUrl)}" download="og-card.svg">Download SVG</a>
-        <a class="btn btn-ghost btn-sm" href="${escapeHtml(ogUrl)}" target="_blank" rel="noopener noreferrer">Open Raw SVG</a>
+        <a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(ogUrl)}" download="og-card.svg">${ICON_DOWNLOAD}<span>SVG</span></a>
+        <a class="b3-btn b3-btn-quiet" data-size="xs" href="${escapeHtml(ogUrl)}" target="_blank" rel="noopener noreferrer">Open raw</a>
       </div>
     `;
   }
@@ -936,15 +998,31 @@
     const titleStr = showHn.title || "";
     showhnTitleText.textContent = titleStr;
     showhnTitleMeter.textContent = `${titleStr.length} / 80`;
-    showhnTitleMeter.classList.toggle("over", titleStr.length > 80);
+    showhnTitleMeter.dataset.tone = titleStr.length > 80 ? "error" : "success";
+
+    briefAngle.textContent = bundle.positioning_angle || bundle.product_summary || "";
+    briefSummary.textContent = bundle.product_summary || "";
+
     showhnBodyText.textContent = showHn.body || "";
     showhnTipsList.innerHTML = (showHn.first_comment_tips || [])
       .map((tip) => `<li>${escapeHtml(tip)}</li>`)
       .join("");
 
-    // X Thread
+    // X Thread + Post 1 immediate preview in Show HN tab
     const posts = bundle.x_thread || [];
-    xthreadMeta.textContent = `${posts.length} posts · max ${Math.max(0, ...posts.map((p) => (p.text || "").length))}/280 chars`;
+    if (posts.length > 0) {
+      const first = posts[0];
+      const firstLen = (first.text || "").length;
+      xpostPreviewBlock.hidden = false;
+      xpostPreviewText.textContent = first.text || "";
+      xpostPreviewMeter.textContent = `${firstLen} / 280`;
+      xpostPreviewMeter.dataset.tone = firstLen > 280 ? "error" : "quiet";
+      jumpXthreadBtn.textContent = `All ${posts.length} posts →`;
+    } else {
+      xpostPreviewBlock.hidden = true;
+    }
+
+    xthreadMeta.textContent = `${posts.length} posts · max ${Math.max(0, ...posts.map((p) => (p.text || "").length))} / 280 chars`;
     xthreadFullSource.textContent = posts.map((p) => `${p.index}/ ${p.text}`).join("\n\n");
     xthreadList.innerHTML = posts
       .map((post) => {
@@ -953,36 +1031,42 @@
         return `
           <article class="thread-post">
             <div class="thread-post-head">
-              <span class="mono-small"><strong>Post ${escapeHtml(post.index)}</strong> / ${posts.length}</span>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="char-meter${len > 280 ? " over" : ""}">${len} / 280</span>
+              <span class="b3-label tabular-nums"><strong>Post ${escapeHtml(post.index)}</strong> of ${posts.length}</span>
+              <div class="copy-section__actions">
+                <span class="b3-pill tabular-nums" data-tone="${len > 280 ? "error" : "quiet"}">${len} / 280</span>
                 <span class="copy">
-                  <button type="button" class="btn btn-neutral btn-sm copy-button" command="--copy" commandfor="${pid}" aria-label="Copy X post ${escapeHtml(post.index)}">
-                    <span class="copy-label">Copy</span>
+                  <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="${pid}" aria-label="Copy X post ${escapeHtml(post.index)}">
+                    ${ICON_COPY}<span class="copy-label">Copy</span>
                   </button>
                   <span class="tip" role="status"></span>
                 </span>
               </div>
             </div>
             <p class="thread-post-body" id="${pid}">${escapeHtml(post.text)}</p>
-            ${post.media_hint ? `<span class="thread-media-hint">MEDIA CUE // ${escapeHtml(post.media_hint)}</span>` : ""}
+            ${post.media_hint ? `<span class="thread-media-hint">Media cue: ${escapeHtml(post.media_hint)}</span>` : ""}
           </article>
         `;
       })
       .join("");
 
-    // Product Hunt & Social
+    // Product Hunt & LinkedIn
     const social = bundle.social_blurbs || {};
     const tagline = social.product_hunt_tagline || "";
     phTaglineText.textContent = tagline;
     phTaglineMeter.textContent = `${tagline.length} / 60`;
-    phTaglineMeter.classList.toggle("over", tagline.length > 60);
+    phTaglineMeter.dataset.tone = tagline.length > 60 ? "error" : "success";
     phCommentText.textContent = social.product_hunt_maker_comment || "";
-    linkedinText.textContent = social.linkedin_post || "";
     changelogText.textContent = social.changelog_blurb || "";
+    linkedinText.textContent = social.linkedin_post || "";
 
-    // Competitor Matrix
+    // Competitor Matrix (below the fold)
     const matrix = bundle.competitor_matrix || [];
+    const rawStories = kit.hn?.stories || [];
+    matrixSection.hidden = matrix.length === 0 && rawStories.length === 0;
+    hnContextPill.textContent = rawStories.length > 0
+      ? `${rawStories.length} HN ${rawStories.length === 1 ? "thread" : "threads"}`
+      : "Market comparison";
+
     matrixTbody.innerHTML = matrix
       .map((row) => {
         const sigText = escapeHtml(row.hn_signal || "");
@@ -993,42 +1077,40 @@
         return `
           <tr>
             <th scope="row">${escapeHtml(row.competitor)}</th>
-            <td data-label="HN Signal">${sigCell}</td>
-            <td data-label="Strength">${escapeHtml(row.strength)}</td>
-            <td data-label="Pain / Gap">${escapeHtml(row.gap_or_pain)}</td>
-            <td data-label="Our Edge">${escapeHtml(row.our_edge)}</td>
+            <td>${sigCell}</td>
+            <td>${escapeHtml(row.strength)}</td>
+            <td>${escapeHtml(row.gap_or_pain)}</td>
+            <td>${escapeHtml(row.our_edge)}</td>
           </tr>
         `;
       })
       .join("");
 
-    const rawStories = kit.hn?.stories || [];
     hnRawCount.textContent = String(rawStories.length);
-    hnRawList.innerHTML = rawStories.length
-      ? rawStories
-          .map(
-            (s) => `
-              <li>
-                <a href="${escapeHtml(s.hn_url || s.url || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.title)}</a>
-                <span class="mono-small muted"> — ${escapeHtml(s.points)} pts · ${escapeHtml(s.comments)} comments</span>
-              </li>
-            `
-          )
-          .join("")
-      : `<li class="muted">No raw Hacker News threads captured for this run.</li>`;
+    hnRawDetails.hidden = rawStories.length === 0;
+    hnRawList.innerHTML = rawStories
+      .map(
+        (s) => `
+          <li>
+            <a href="${escapeHtml(s.hn_url || s.url || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.title)}</a>
+            <span class="b3-label tabular-nums"> — ${escapeHtml(s.points)} pts · ${escapeHtml(s.comments)} comments</span>
+          </li>
+        `
+      )
+      .join("");
 
     // Checklist & Hygiene Audit
     renderChecklist(kit);
     const hygiene = kit.hygiene || {};
     const auditRows = [
-      ["Overall Hygiene Score", `${hygiene.score ?? "—"}/100`],
-      ["Show HN Title (≤ 80 chars)", hygiene.show_hn_within_limit ? `PASS (${hygiene.show_hn_chars})` : `CHECK (${hygiene.show_hn_chars})`],
-      ["X Thread Bounds (≤ 280 chars)", hygiene.x_posts_within_limit ? `PASS (max ${hygiene.x_max_chars})` : `CHECK (max ${hygiene.x_max_chars})`],
-      ["PH Tagline (≤ 60 chars)", hygiene.ph_tagline_within_limit ? `PASS (${hygiene.ph_tagline_chars})` : `CHECK (${hygiene.ph_tagline_chars})`],
-      ["Slop / Cliché Hits", (hygiene.cliche_hits || []).length === 0 ? "0 detected" : (hygiene.cliche_hits || []).join(", ")],
-      ["Grounded HN Links", `${hygiene.grounded_hn_links ?? 0} of ${hygiene.hn_threads_analyzed ?? 0} threads`],
-      ["Demo Video Captured", hygiene.media_video_ready ? "YES" : "NO"],
-      ["Screenshots Captured", hygiene.media_screenshots_ready ? "YES" : "NO"],
+      ["Overall hygiene score", `${hygiene.score ?? "—"}/100`],
+      ["Show HN title (≤ 80 chars)", hygiene.show_hn_within_limit ? `Pass (${hygiene.show_hn_chars})` : `Check (${hygiene.show_hn_chars})`],
+      ["X thread bounds (≤ 280 chars)", hygiene.x_posts_within_limit ? `Pass (max ${hygiene.x_max_chars})` : `Check (max ${hygiene.x_max_chars})`],
+      ["PH tagline (≤ 60 chars)", hygiene.ph_tagline_within_limit ? `Pass (${hygiene.ph_tagline_chars})` : `Check (${hygiene.ph_tagline_chars})`],
+      ["Cliché hits", (hygiene.cliche_hits || []).length === 0 ? "0 detected" : (hygiene.cliche_hits || []).join(", ")],
+      ["Grounded HN links", `${hygiene.grounded_hn_links ?? 0} of ${hygiene.hn_threads_analyzed ?? 0} threads`],
+      ["Demo video captured", hygiene.media_video_ready ? "Yes" : "No"],
+      ["Screenshots captured", hygiene.media_screenshots_ready ? "Yes" : "No"],
     ];
     auditDl.innerHTML = auditRows
       .map(([label, val]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(val)}</dd>`)
@@ -1039,7 +1121,6 @@
     const items = kit.kit?.launch_checklist || [];
     const done = items.filter((i) => i.done).length;
     checklistProgressLabel.textContent = `${done} of ${items.length} complete`;
-    kpiChecklist.textContent = `${done}/${items.length}`;
     checklistItems.innerHTML = items
       .map(
         (item) => `

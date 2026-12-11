@@ -547,10 +547,16 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert './styles.css' in html.text
         assert './app.js' in html.text
 
-        for asset in ("/styles.css", "/app.js", "/favicon.svg"):
+        for asset in ("/b3iq-ui.css", "/styles.css", "/app.js", "/favicon.svg"):
             r = tc.get(asset)
             assert r.status_code == 200
             assert "private, no-cache" in r.headers["cache-control"]
+
+        for font_asset in ("/manrope.woff2", "/geist-mono.woff2"):
+            fr = tc.get(font_asset)
+            assert fr.status_code == 200
+            assert "font/woff2" in fr.headers["content-type"]
+            assert len(fr.content) > 1000
 
         # Create kit
         created = tc.post(

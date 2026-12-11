@@ -118,6 +118,14 @@ def create_app(
     async def b3iq_ui_css() -> FileResponse:
         return _static_file("b3iq-ui.css", "text/css; charset=utf-8")
 
+    @app.get("/manrope.woff2")
+    async def manrope_woff2() -> FileResponse:
+        return _static_file("manrope.woff2", "font/woff2")
+
+    @app.get("/geist-mono.woff2")
+    async def geist_mono_woff2() -> FileResponse:
+        return _static_file("geist-mono.woff2", "font/woff2")
+
     @app.get("/styles.css")
     async def styles_css() -> FileResponse:
         return _static_file("styles.css", "text/css; charset=utf-8")
