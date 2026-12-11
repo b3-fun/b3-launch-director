@@ -112,6 +112,35 @@
   const checklistProgressLabel = $("checklist-progress-label");
   const checklistItems = $("checklist-items");
   const auditDl = $("audit-dl");
+  const toastRegion = $("toast-region");
+
+  let openKitSeq = 0;
+  let historySeq = 0;
+
+  async function safeJson(res) {
+    try {
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  function showToast(message, tone = "error") {
+    if (!toastRegion || !message) return;
+    const item = document.createElement("div");
+    item.className = "toast";
+    item.dataset.tone = tone;
+    item.textContent = message;
+    toastRegion.append(item);
+    setTimeout(() => {
+      item.remove();
+    }, 4000);
+  }
+
+  function preferredAssetUrl(url, proxyUrl) {
+    if (url && String(url).startsWith("data:")) return url;
+    return proxyUrl || url || "";
+  }
 
   // ── SVG Icon Snippets ─────────────────────────────────────────────────────
   const ICON_DOWNLOAD =
@@ -266,25 +295,37 @@
     reportCopy(button, ok);
   }
 
+  function triggerCopyForButton(btn) {
+    const target = document.getElementById(btn.getAttribute("commandfor") || "");
+    if (target) runCopy(btn, target);
+  }
+
   document.addEventListener(
     "command",
     (event) => {
-      if (event.command === "--copy") {
+      if (event.command === "--copy" && event.source) {
+        const lastAt = Number(event.source.dataset.copyHandledAt || 0);
+        if (lastAt && Date.now() - lastAt < 120) return;
+        event.source.dataset.copyHandledAt = String(Date.now());
         runCopy(event.source, event.target);
       }
     },
     true
   );
 
-  if (!("CommandEvent" in window)) {
-    document.addEventListener("click", (event) => {
-      if (event.defaultPrevented) return;
-      const btn = event.target.closest('button[command="--copy"]');
-      if (!btn) return;
-      const target = document.getElementById(btn.getAttribute("commandfor") || "");
-      if (target) runCopy(btn, target);
-    });
-  }
+  document.addEventListener("click", (event) => {
+    const btn = event.target.closest('button[command="--copy"]');
+    if (!btn) return;
+    const insideSummary = Boolean(btn.closest("summary"));
+    if (insideSummary) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    if (insideSummary || !("CommandEvent" in window)) {
+      btn.dataset.copyHandledAt = String(Date.now());
+      triggerCopyForButton(btn);
+    }
+  });
 
   // Copy full launch bundle from Export menu
   function buildBundleText(kit) {
@@ -396,11 +437,56 @@
     }
   }
 
+  function applyKitHeaderStatus(status) {
+    if (status === "completed") {
+      setHeaderStatus("live", "Ready");
+    } else if (status === "failed") {
+      setHeaderStatus("error", "Failed");
+    } else if (status === "queued") {
+      setHeaderStatus("warning", "Queued");
+    } else {
+      setHeaderStatus("warning", "Running");
+    }
+  }
+
+  function syncKitStatusUI(kitId, status, extras = {}) {
+    let historyChanged = false;
+    const item = state.kits.find((k) => k.id === kitId);
+    if (item) {
+      if (status && item.status !== status) {
+        item.status = status;
+        historyChanged = true;
+      }
+      if (extras.stage) item.stage = extras.stage;
+      if (extras.progress_pct != null) item.progress_pct = extras.progress_pct;
+      if (extras.product_name && item.product_name !== extras.product_name) {
+        item.product_name = extras.product_name;
+        historyChanged = true;
+      }
+    }
+    if (state.activeKit && state.activeKit.id === kitId) {
+      if (status) state.activeKit.status = status;
+      if (extras.stage) state.activeKit.stage = extras.stage;
+      if (extras.progress_pct != null) state.activeKit.progress_pct = extras.progress_pct;
+      if (extras.product_name) {
+        state.activeKit.product_name = extras.product_name;
+        activeTitle.textContent = extras.product_name;
+      }
+      if (status) applyKitHeaderStatus(status);
+    }
+    if (historyChanged) {
+      renderHistory();
+    }
+  }
+
   async function loadHealth() {
     try {
-      const res = await fetch("./healthz");
-      const data = await res.json();
-      state.health = { ok: Boolean(data.ok), demo_mode: Boolean(data.demo_mode) };
+      const res = await fetch("./healthz", { cache: "no-store" });
+      const data = await safeJson(res);
+      state.health = {
+        ok: Boolean(res.ok && data?.ok),
+        demo_mode: Boolean(data?.demo_mode),
+      };
     } catch {
       state.health = { ok: false, demo_mode: false };
     }
@@ -408,12 +494,23 @@
   }
 
   async function loadHistory() {
+    const seq = ++historySeq;
     const qs = state.filterQuery ? `?q=${encodeURIComponent(state.filterQuery)}` : "";
     try {
-      const res = await fetch(`./api/kits${qs}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      const res = await fetch(`./api/kits${qs}`, { cache: "no-store" });
+      if (!res.ok || seq !== historySeq) return;
+      const data = await safeJson(res);
+      if (!data || seq !== historySeq) return;
       state.kits = data.items || [];
+      if (state.activeKit) {
+        const match = state.kits.find((k) => k.id === state.activeKit.id);
+        if (match && match.status && match.status !== state.activeKit.status) {
+          state.activeKit.status = match.status;
+          if (match.stage) state.activeKit.stage = match.stage;
+          if (match.progress_pct != null) state.activeKit.progress_pct = match.progress_pct;
+          applyKitHeaderStatus(match.status);
+        }
+      }
       renderHistory();
     } catch {}
   }
@@ -436,7 +533,9 @@
         let rightBadge = "";
         if (item.status === "completed" && item.hygiene_score != null) {
           rightBadge = `<span class="history-score" title="Hygiene score">${escapeHtml(item.hygiene_score)}</span>`;
-        } else if (item.status === "running" || item.status === "queued") {
+        } else if (item.status === "queued") {
+          rightBadge = '<span class="b3-pill history-score" data-tone="warning">Queued</span>';
+        } else if (item.status === "running") {
           rightBadge = '<span class="b3-pill history-score" data-tone="brand">Running</span>';
         } else if (item.status === "failed") {
           rightBadge = '<span class="b3-pill history-score" data-tone="error">Failed</span>';
@@ -485,23 +584,30 @@
   async function deleteKit(kitId) {
     try {
       const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}`, { method: "DELETE" });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errData = await safeJson(res);
+        showToast(errData?.detail || `Could not delete launch kit (HTTP ${res.status}).`, "error");
+        return;
+      }
       if (state.activeKit?.id === kitId) {
+        openKitSeq++;
         stopStream();
         state.activeKit = null;
         showNewKitLauncher();
       }
       await loadHistory();
-    } catch {}
+    } catch {
+      showToast("Could not delete launch kit due to a network error.", "error");
+    }
   }
 
   // ── Launcher Form & Presets ───────────────────────────────────────────────
   function showNewKitLauncher() {
-    stopStream();
     closeAllMenus();
     launcherSection.hidden = false;
     collapseLauncherBtn.hidden = !state.activeKit;
     if (!state.activeKit) {
+      stopStream();
       activeTitle.textContent = "New launch kit";
       activeLead.textContent = "Turn any product URL or repository into a demo reel, Show HN draft, and launch kit.";
       applyHealthToHeaderIfIdle();
@@ -513,18 +619,27 @@
       studioResults.hidden = true;
       bannerStack.innerHTML = "";
     }
+    launcherSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
     inputUrl.focus();
   }
 
   newKitBtn.addEventListener("click", () => {
     closeSidebarMobile();
-    state.activeKit = null;
-    renderHistory();
     showNewKitLauncher();
   });
 
   collapseLauncherBtn.addEventListener("click", () => {
     launcherSection.hidden = true;
+    if (state.activeKit) {
+      renderHistory();
+      renderKitWorkspace(state.activeKit);
+      if (
+        (state.activeKit.status === "queued" || state.activeKit.status === "running") &&
+        !state.eventSource
+      ) {
+        connectStream(state.activeKit.id);
+      }
+    }
   });
 
   for (const chip of document.querySelectorAll(".preset-chip")) {
@@ -563,20 +678,28 @@
           record_video: inputRecordVideo.checked,
         }),
       });
-      const data = await res.json();
       if (!res.ok) {
+        const errData = await safeJson(res);
         const msg =
-          Array.isArray(data.detail)
-            ? data.detail.map((d) => d.msg).join("; ")
-            : data.detail || data.error?.message || `Request failed (HTTP ${res.status})`;
+          Array.isArray(errData?.detail)
+            ? errData.detail.map((d) => d.msg).join("; ")
+            : errData?.detail || errData?.error?.message || `Request failed (HTTP ${res.status})`;
         formError.textContent = msg;
         return;
       }
 
+      const data = await safeJson(res);
+      if (!data || !data.kit) {
+        formError.textContent = "Unexpected response from server while creating launch kit.";
+        return;
+      }
+
+      openKitSeq++;
       state.activeKit = data.kit;
       launcherSection.hidden = true;
+      collapseLauncherBtn.hidden = true;
       await loadHistory();
-      renderKitWorkspace(data.kit, { resetTimeline: true });
+      renderKitWorkspace(state.activeKit, { resetTimeline: true });
       connectStream(data.id);
     } catch (err) {
       formError.textContent = `Could not start launch kit: ${err.message}`;
@@ -657,13 +780,28 @@
         appendLog(stage, p.message);
       }
 
-      if (ev.event_type === "stage.started" && stage in state.stageStates) {
-        state.stageStates[stage] = "active";
-        applyStageStyles();
-      } else if (ev.event_type === "stage.completed" && stage in state.stageStates) {
-        state.stageStates[stage] = "done";
-        applyStageStyles();
+      if (ev.event_type === "kit.queued") {
+        syncKitStatusUI(kitId, "queued", { stage: "queued", progress_pct: p.progress_pct });
+      } else if (ev.event_type === "stage.started") {
+        syncKitStatusUI(kitId, "running", { stage, progress_pct: p.progress_pct });
+        if (stage in state.stageStates) {
+          state.stageStates[stage] = "active";
+          applyStageStyles();
+        }
+      } else if (ev.event_type === "stage.completed") {
+        syncKitStatusUI(kitId, "running", {
+          stage,
+          progress_pct: p.progress_pct,
+          product_name: p.product_name,
+        });
+        if (stage in state.stageStates) {
+          state.stageStates[stage] = "done";
+          applyStageStyles();
+        }
+      } else if (ev.event_type === "video.progress") {
+        syncKitStatusUI(kitId, "running", { stage: "render_media" });
       } else if (ev.event_type === "kit.completed") {
+        syncKitStatusUI(kitId, "completed", { stage: "completed", progress_pct: 100 });
         for (const k of Object.keys(state.stageStates)) state.stageStates[k] = "done";
         applyStageStyles();
         updateProgress(100, p.message || "Launch kit ready");
@@ -671,6 +809,7 @@
         openKit(kitId, { keepTimeline: false });
         loadHistory();
       } else if (ev.event_type === "kit.failed") {
+        syncKitStatusUI(kitId, "failed", { stage });
         if (stage in state.stageStates) state.stageStates[stage] = "error";
         applyStageStyles();
         stopStream();
@@ -703,9 +842,17 @@
       }
       try {
         const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}`, { cache: "no-store" });
-        if (!res.ok) return;
-        const fresh = await res.json();
-        if (!state.activeKit || state.activeKit.id !== kitId) return;
+        if (!res.ok) {
+          if (res.status === 404) stopStream();
+          return;
+        }
+        const fresh = await safeJson(res);
+        if (!fresh || !state.activeKit || state.activeKit.id !== kitId) return;
+        syncKitStatusUI(kitId, fresh.status, {
+          stage: fresh.stage,
+          progress_pct: fresh.progress_pct,
+          product_name: fresh.product_name,
+        });
         if (fresh.progress_pct != null) {
           updateProgress(fresh.progress_pct, timelineStatusLine.textContent);
         }
@@ -725,12 +872,24 @@
 
   // ── Load & Render Full Kit ────────────────────────────────────────────────
   async function openKit(kitId, { keepTimeline = false } = {}) {
+    const seq = ++openKitSeq;
     try {
-      const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}`);
-      if (!res.ok) return;
-      const kit = await res.json();
+      const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}`, { cache: "no-store" });
+      if (seq !== openKitSeq) return;
+      if (!res.ok) {
+        const errData = await safeJson(res);
+        showToast(errData?.detail || `Could not load launch kit (HTTP ${res.status}).`, "error");
+        return;
+      }
+      const kit = await safeJson(res);
+      if (seq !== openKitSeq) return;
+      if (!kit) {
+        showToast("Received invalid launch kit response from server.", "error");
+        return;
+      }
       state.activeKit = kit;
       launcherSection.hidden = true;
+      collapseLauncherBtn.hidden = true;
       closeAllMenus();
       renderHistory();
       renderKitWorkspace(kit, { keepTimeline });
@@ -739,7 +898,10 @@
       } else {
         stopStream();
       }
-    } catch {}
+    } catch (err) {
+      if (seq !== openKitSeq) return;
+      showToast(`Could not load launch kit: ${err?.message || "network error"}`, "error");
+    }
   }
 
   function renderBanners(kit) {
@@ -816,13 +978,7 @@
     activeTitle.textContent = productName;
 
     // Unboxed inline live status in topbar right
-    if (kit.status === "completed") {
-      setHeaderStatus("live", "Ready");
-    } else if (kit.status === "failed") {
-      setHeaderStatus("error", "Failed");
-    } else {
-      setHeaderStatus("warning", kit.status === "queued" ? "Queued" : "Running");
-    }
+    applyKitHeaderStatus(kit.status);
 
     // Concise 1-line subtitle: hono.dev · 17.5s (no duplicate Hygiene score)
     const leadParts = [];
@@ -871,8 +1027,12 @@
     const clicheHits = hygiene.cliche_hits || [];
 
     const media = kit.media || {};
-    const hasVideo = Boolean(media.video?.mp4_url || media.video?.poster_url);
-    const pngCount = (media.desktop_screenshot?.url ? 1 : 0) + (media.mobile_screenshot?.url ? 1 : 0);
+    const videoMp4 = preferredAssetUrl(media.video?.mp4_url, media.video?.proxy_mp4_url);
+    const videoPoster = preferredAssetUrl(media.video?.poster_url, media.video?.proxy_poster_url);
+    const desktopUrl = preferredAssetUrl(media.desktop_screenshot?.url, media.desktop_screenshot?.proxy_url);
+    const mobileUrl = preferredAssetUrl(media.mobile_screenshot?.url, media.mobile_screenshot?.proxy_url);
+    const hasVideo = Boolean(videoMp4 || videoPoster);
+    const pngCount = (desktopUrl ? 1 : 0) + (mobileUrl ? 1 : 0);
     const totalAssets = (hasVideo ? 1 : 0) + pngCount + 1;
     const assetParts = [];
     if (hasVideo) assetParts.push("Video");
@@ -894,7 +1054,7 @@
     // Select default reel asset sensibly
     if (hasVideo) {
       state.activeReel = "video";
-    } else if (media.desktop_screenshot?.url) {
+    } else if (desktopUrl) {
       state.activeReel = "desktop";
     } else {
       state.activeReel = "og";
@@ -920,26 +1080,24 @@
     const mobile = media.mobile_screenshot || {};
     const ogUrl = `./api/kits/${encodeURIComponent(kit.id)}/og.svg`;
 
+    const videoMp4 = preferredAssetUrl(video.mp4_url, video.proxy_mp4_url);
+    const videoGif = preferredAssetUrl(video.gif_url, video.proxy_gif_url);
+    const videoPoster = preferredAssetUrl(video.poster_url, video.proxy_poster_url);
+    const desktopSrc = preferredAssetUrl(desktop.url, desktop.proxy_url);
+    const mobileSrc = preferredAssetUrl(mobile.url, mobile.proxy_url);
+
     if (state.activeReel === "video") {
-      if (video.mp4_url) {
-        const posterAttr = video.poster_url ? ` poster="${escapeHtml(video.poster_url)}"` : "";
+      if (videoMp4) {
+        const posterAttr = videoPoster ? ` poster="${escapeHtml(videoPoster)}"` : "";
         reelStage.innerHTML = `
           <div class="b3-media-frame reel-media-frame is-video">
-            <video id="reel-video-el" controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(video.mp4_url)}">
+            <video id="reel-video-el" controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(videoMp4)}">
               Your browser does not support inline MP4 playback.
             </video>
           </div>
         `;
-        const vidEl = document.getElementById("reel-video-el");
-        if (vidEl && video.proxy_mp4_url && video.proxy_mp4_url !== video.mp4_url) {
-          vidEl.addEventListener("error", () => {
-            if (vidEl.dataset.fallbackApplied) return;
-            vidEl.dataset.fallbackApplied = "1";
-            vidEl.src = video.proxy_mp4_url;
-          });
-        }
-      } else if (video.poster_url) {
-        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img src="${escapeHtml(video.poster_url)}" alt="Demo video poster frame"></div>`;
+      } else if (videoPoster) {
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img src="${escapeHtml(videoPoster)}" alt="Demo video poster frame"></div>`;
       } else {
         const reason =
           video.status === "skipped"
@@ -977,11 +1135,11 @@
           </details>
         `);
       }
-      if (video.mp4_url) {
-        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.mp4_url)}" download>${ICON_DOWNLOAD}<span>MP4</span></a>`);
+      if (videoMp4) {
+        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(videoMp4)}" download>${ICON_DOWNLOAD}<span>MP4</span></a>`);
       }
-      if (video.gif_url) {
-        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.gif_url)}" download>${ICON_DOWNLOAD}<span>GIF</span></a>`);
+      if (videoGif) {
+        actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(videoGif)}" download>${ICON_DOWNLOAD}<span>GIF</span></a>`);
       }
 
       reelFooter.innerHTML = `
@@ -992,16 +1150,8 @@
     }
 
     if (state.activeReel === "desktop") {
-      if (desktop.url) {
-        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-desktop-img" src="${escapeHtml(desktop.url)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
-        const imgEl = document.getElementById("reel-desktop-img");
-        if (imgEl && desktop.proxy_url && desktop.proxy_url !== desktop.url) {
-          imgEl.addEventListener("error", () => {
-            if (imgEl.dataset.fallbackApplied) return;
-            imgEl.dataset.fallbackApplied = "1";
-            imgEl.src = desktop.proxy_url;
-          });
-        }
+      if (desktopSrc) {
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-desktop-img" src="${escapeHtml(desktopSrc)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
       } else {
         reelStage.innerHTML = `<div class="b3-well reel-empty">Desktop screenshot unavailable.</div>`;
       }
@@ -1009,23 +1159,15 @@
       reelFooter.innerHTML = `
         <span class="b3-label tabular-nums">${desktop.width || 1440}×${desktop.height || 900} PNG${sizeStr ? ` · ${escapeHtml(sizeStr)}` : ""}</span>
         <div class="reel-actions">
-          ${desktop.url ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(desktop.url)}" download="desktop-1440.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
+          ${desktopSrc ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(desktopSrc)}" download="desktop-1440.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
         </div>
       `;
       return;
     }
 
     if (state.activeReel === "mobile") {
-      if (mobile.url) {
-        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-mobile-img" class="reel-contain" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
-        const imgEl = document.getElementById("reel-mobile-img");
-        if (imgEl && mobile.proxy_url && mobile.proxy_url !== mobile.url) {
-          imgEl.addEventListener("error", () => {
-            if (imgEl.dataset.fallbackApplied) return;
-            imgEl.dataset.fallbackApplied = "1";
-            imgEl.src = mobile.proxy_url;
-          });
-        }
+      if (mobileSrc) {
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-mobile-img" class="reel-contain" src="${escapeHtml(mobileSrc)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
       } else {
         reelStage.innerHTML = `<div class="b3-well reel-empty">Mobile screenshot unavailable.</div>`;
       }
@@ -1033,7 +1175,7 @@
       reelFooter.innerHTML = `
         <span class="b3-label tabular-nums">${mobile.width || 390}×${mobile.height || 844} PNG${sizeStr ? ` · ${escapeHtml(sizeStr)}` : ""}</span>
         <div class="reel-actions">
-          ${mobile.url ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(mobile.url)}" download="mobile-390.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
+          ${mobileSrc ? `<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(mobileSrc)}" download="mobile-390.png">${ICON_DOWNLOAD}<span>PNG</span></a>` : ""}
         </div>
       `;
       return;
@@ -1238,20 +1380,46 @@
   checklistItems.addEventListener("change", async (event) => {
     const box = event.target.closest('input[type="checkbox"][data-item-id]');
     if (!box || !state.activeKit) return;
+    const kitId = state.activeKit.id;
     const itemId = box.dataset.itemId;
     const done = box.checked;
+    box.disabled = true;
     try {
-      const res = await fetch(`./api/kits/${encodeURIComponent(state.activeKit.id)}/checklist`, {
+      const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}/checklist`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ item_id: itemId, done }),
       });
-      if (res.ok) {
-        state.activeKit = await res.json();
+      if (!res.ok) {
+        const errData = await safeJson(res);
+        box.checked = !done;
+        if (state.activeKit?.id === kitId) {
+          renderChecklist(state.activeKit);
+        }
+        showToast(errData?.detail || `Could not save checklist item (HTTP ${res.status}).`, "error");
+        return;
+      }
+      const updated = await safeJson(res);
+      if (!updated) {
+        box.checked = !done;
+        if (state.activeKit?.id === kitId) {
+          renderChecklist(state.activeKit);
+        }
+        showToast("Invalid response while saving checklist item.", "error");
+        return;
+      }
+      if (state.activeKit?.id === kitId) {
+        state.activeKit = updated;
         renderChecklist(state.activeKit);
       }
     } catch {
       box.checked = !done;
+      if (state.activeKit?.id === kitId) {
+        renderChecklist(state.activeKit);
+      }
+      showToast("Could not save checklist item. Changes reverted.", "error");
+    } finally {
+      if (box.isConnected) box.disabled = false;
     }
   });
 
@@ -1259,12 +1427,13 @@
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
-      state.activeKit = null;
-      renderHistory();
       showNewKitLauncher();
     } else if (event.key === "Escape") {
       closeAllMenus();
       closeSidebarMobile();
+      if (!launcherSection.hidden && state.activeKit) {
+        launcherSection.hidden = true;
+      }
       if (!traceDrawer.hidden) {
         traceDrawer.hidden = true;
         toggleTraceBtn.setAttribute("aria-expanded", "false");

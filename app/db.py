@@ -43,6 +43,7 @@ class KitStore:
         self._conn.row_factory = sqlite3.Row
         self._configure()
         self._init_schema()
+        self.recover_interrupted_kits()
 
     def _configure(self) -> None:
         with self._lock:
@@ -100,10 +101,60 @@ class KitStore:
                 """
             )
 
+    def recover_interrupted_kits(self) -> int:
+        """Mark any queued/running kits left over from a prior crashed process as failed."""
+        now = utc_now_iso()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, stage FROM kits WHERE status IN ('queued', 'running')"
+            ).fetchall()
+            if not rows:
+                return 0
+            for row in rows:
+                kit_id = str(row["id"])
+                stage = str(row["stage"] or "interrupted")
+                err = {
+                    "stage": stage,
+                    "endpoint": "director",
+                    "code": "server_restart",
+                    "message": "Interrupted by server restart",
+                    "detail": "Interrupted by server restart",
+                }
+                self._conn.execute(
+                    """
+                    UPDATE kits
+                    SET status = 'failed',
+                        error_json = ?,
+                        updated_at = ?,
+                        completed_at = ?
+                    WHERE id = ? AND status IN ('queued', 'running')
+                    """,
+                    (_dumps(err), now, now, kit_id),
+                )
+                try:
+                    self._conn.execute(
+                        """
+                        INSERT INTO kit_events (kit_id, event_type, stage, payload_json, created_at)
+                        VALUES (?, 'kit.failed', ?, ?, ?)
+                        """,
+                        (
+                            kit_id,
+                            stage,
+                            _dumps({"error": err, "message": "Interrupted by server restart"}),
+                            now,
+                        ),
+                    )
+                except sqlite3.IntegrityError:
+                    pass
+            return len(rows)
+
     def ping(self) -> bool:
         with self._lock:
-            row = self._conn.execute("SELECT 1").fetchone()
-            return bool(row and row[0] == 1)
+            try:
+                row = self._conn.execute("SELECT 1").fetchone()
+                return bool(row and row[0] == 1)
+            except sqlite3.Error:
+                return False
 
     def close(self) -> None:
         with self._lock:

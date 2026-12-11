@@ -386,7 +386,7 @@
                         <svg class="disclosure-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
                         <span>Maker comment &amp; reply tips</span>
                       </span>
-                      <span class="copy" onclick="event.stopPropagation()">
+                      <span class="copy">
                         <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="showhn-body-text" aria-label="Copy Show HN maker comment">
                           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                           <span class="copy-label">Copy</span>
@@ -531,6 +531,7 @@
   </div>
 
   <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="./app.js" defer></script>
 </body>
 </html>

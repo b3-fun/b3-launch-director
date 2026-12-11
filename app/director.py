@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 import time
 from typing import Any
 from urllib.parse import urlparse
 
-from app.b3iq_client import B3IQAPIError, B3IQClient
+from app.b3iq_client import B3IQAPIError, B3IQClient, sanitize_video_beats
 from app.config import Settings
 from app.db import KitStore, utc_now_iso
+from app.models import format_brand_stem
 from app.og_card import build_og_svg_from_kit
 
 TERMINAL_VIDEO_STATUSES = frozenset({"succeeded", "failed", "canceled", "cancelled"})
@@ -200,7 +202,68 @@ SYNTHESIS_SCHEMA: dict[str, Any] = {
 }
 
 
-def infer_product_name(url: str, override: str | None = None, title: str | None = None) -> str:
+HN_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "your", "from", "into", "that", "this", "have",
+        "build", "built", "building", "make", "made", "fast", "faster", "modern",
+        "simple", "best", "more", "most", "just", "only", "every", "all", "our",
+        "you", "are", "can", "will", "how", "why", "what", "when", "where", "who",
+        "zero", "free", "open", "live", "try", "get", "use", "using", "used", "one",
+        "two", "new", "now", "here", "there", "about", "docs", "pricing", "home",
+        "start", "started", "quickstart", "overview", "features", "feature", "product",
+        "platform", "tool", "tools", "software", "solution", "solutions", "service",
+        "services", "system", "systems", "app", "apps", "web", "site", "page", "http",
+        "https", "www", "com", "org", "dev", "io", "net", "example", "test",
+        "without", "through", "across", "within", "under", "over", "single", "minute",
+        "seconds", "minutes", "hours", "team", "teams", "users", "user", "developer",
+        "developers", "engineering", "engineers", "ready", "production", "scale",
+    }
+)
+
+TECH_SIGNAL_KEYWORDS = frozenset(
+    {
+        "agent", "agents", "sandbox", "sandboxes", "inference", "llm", "postgres",
+        "postgresql", "sqlite", "mysql", "database", "databases", "docker", "kubernetes",
+        "k8s", "serverless", "deploy", "deployment", "edge", "cloudflare", "workers",
+        "api", "cli", "sdk", "browser", "browsers", "render", "rendering", "video",
+        "screenshot", "screenshots", "analytics", "monitoring", "observability",
+        "logging", "metrics", "tracing", "auth", "authentication", "oauth", "workflow",
+        "workflows", "automation", "vector", "embeddings", "search", "proxy", "gateway",
+        "compiler", "runtime", "framework", "typescript", "javascript", "rust", "python",
+        "golang", "sql", "graphql", "grpc", "websocket", "cron", "queue", "streaming",
+        "kafka", "redis", "cache", "caching", "cloud", "infrastructure", "hosting",
+        "containers", "microvm", "firecracker", "wasm", "webassembly", "gpu", "mcp",
+        "rag", "scraping", "crawler", "playwright", "puppeteer", "testing", "evals",
+        "ci", "cd", "git", "github", "diff", "branching", "migrations", "backup", "sync",
+        "email", "payments", "billing", "cms", "crm", "editor", "ide", "markdown",
+        "openapi", "swagger", "mock", "security", "iam", "secrets", "vault", "vpn",
+        "wireguard", "mesh", "dns", "cdn", "storage", "object", "s3", "ai", "ml",
+    }
+)
+
+
+def _extract_site_name(meta: dict[str, Any]) -> str | None:
+    for key in ("og:site_name", "ogSiteName", "site_name", "siteName"):
+        val = meta.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _extract_page_title(meta: dict[str, Any]) -> str | None:
+    for key in ("title", "og:title", "ogTitle"):
+        val = meta.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def infer_product_name(
+    url: str,
+    override: str | None = None,
+    title: str | None = None,
+    site_name: str | None = None,
+) -> str:
     if override and override.strip():
         return override.strip()[:100]
     parsed = urlparse(url)
@@ -208,13 +271,166 @@ def infer_product_name(url: str, override: str | None = None, title: str | None 
     path_parts = [p for p in parsed.path.split("/") if p]
     if host in {"github.com", "gitlab.com"} and len(path_parts) >= 2:
         return path_parts[1][:80]
-    if title:
-        # Take segment before separator like " — ", " | ", " - "
-        first = re.split(r"\s+[—–|\-:]\s+", title.strip())[0].strip()
-        if 2 <= len(first) <= 48:
-            return first
     stem = host.split(".")[0] if host else "product"
-    return stem.replace("-", " ").title()[:80]
+    if site_name:
+        clean_site = " ".join(site_name.split()).strip()
+        if 2 <= len(clean_site) <= 48:
+            return clean_site
+    if title:
+        segments = [
+            seg.strip()
+            for seg in re.split(r"\s+[—–|\-]\s+|\s*[:|—–]\s+", title.strip())
+            if seg.strip()
+        ]
+        norm_stem = re.sub(r"[^a-z0-9]", "", stem.lower())
+        if norm_stem:
+            for seg in segments:
+                if 2 <= len(seg) <= 48 and re.sub(r"[^a-z0-9]", "", seg.lower()) == norm_stem:
+                    return seg
+        if segments and 2 <= len(segments[0]) <= 48:
+            return segments[0]
+    return format_brand_stem(stem)
+
+
+def build_hn_fallback_queries(
+    *,
+    url: str,
+    product_name: str,
+    category: str | None = None,
+    tagline: str | None = None,
+    headings: list[str] | None = None,
+    description: str | None = None,
+    markdown: str = "",
+) -> list[str]:
+    """Extract broader category keywords for Algolia HN fallback when brand queries return 0 hits."""
+    host = (urlparse(url).netloc or "").removeprefix("www.").lower()
+    stem = host.split(".")[0] if host else ""
+    brand_tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", f"{product_name} {stem} {host}".lower())
+        if tok
+    }
+
+    scores: dict[str, int] = {}
+
+    def _score_text(text: str, weight: int) -> None:
+        for tok in re.findall(r"[a-z0-9]{2,}", (text or "").lower()):
+            if tok in brand_tokens or tok in HN_STOPWORDS or tok.isdigit():
+                continue
+            bonus = 5 if tok in TECH_SIGNAL_KEYWORDS else 0
+            scores[tok] = scores.get(tok, 0) + weight + bonus
+
+    if category and category.strip().lower() not in {"software tool", "software", "tool"}:
+        _score_text(category, 6)
+    if description:
+        _score_text(description, 4)
+    if tagline:
+        _score_text(tagline, 3)
+    for h in (headings or [])[:6]:
+        _score_text(h, 4)
+    _score_text((markdown or "")[:3000], 1)
+
+    ranked_words = [
+        word
+        for word, _ in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+    candidates: list[str] = []
+
+    def _add(q: str) -> None:
+        cleaned = " ".join(q.split()).strip()
+        if not cleaned:
+            return
+        if cleaned.lower() not in {c.lower() for c in candidates}:
+            candidates.append(cleaned[:120])
+
+    # 1. Non-brand 2-word phrase from category
+    if category:
+        cat_words = [
+            w
+            for w in re.findall(r"[a-z0-9]{2,}", category.lower())
+            if w not in brand_tokens and w not in HN_STOPWORDS
+        ]
+        if len(cat_words) >= 2:
+            _add(" ".join(cat_words[:2]))
+        elif len(cat_words) == 1:
+            _add(cat_words[0])
+
+    # 2. Top 2-word keyword combinations from scraped page
+    if len(ranked_words) >= 2:
+        _add(f"{ranked_words[0]} {ranked_words[1]}")
+    if len(ranked_words) >= 3:
+        _add(f"{ranked_words[0]} {ranked_words[2]}")
+    if len(ranked_words) >= 4:
+        _add(f"{ranked_words[1]} {ranked_words[2]}")
+
+    # 3. Single broad high-signal keywords
+    for w in ranked_words[:3]:
+        _add(w)
+
+    # 4. Final guaranteed-broad fallback if page was extremely sparse
+    _add("developer tools")
+    return candidates
+
+
+def build_video_beats(
+    *,
+    url: str,
+    product_name: str,
+    demo_goal: str,
+    headings: list[str],
+    key_claims: list[str],
+) -> list[dict[str, Any]]:
+    """Build B3OS OpenAPI VideoCreateRequest beats tailored to the product."""
+    host = (urlparse(url).netloc or url).removeprefix("www.")
+    hero_say = (
+        f"Open {product_name} at {host} and frame the headline: {headings[0]}."
+        if headings
+        else f"Open {product_name} at {host} and frame the hero value proposition."
+    )
+    claim_1 = key_claims[0] if len(key_claims) >= 1 else (headings[1] if len(headings) >= 2 else demo_goal)
+    claim_2 = key_claims[1] if len(key_claims) >= 2 else (headings[2] if len(headings) >= 3 else demo_goal)
+    claim_3 = (
+        key_claims[2]
+        if len(key_claims) >= 3
+        else (headings[3] if len(headings) >= 4 else f"Review docs, pricing, and getting started for {product_name}.")
+    )
+    raw_beats = [
+        {
+            "title": f"{product_name} — Hero & Value Prop"[:200],
+            "say": hero_say[:2000],
+            "do": [{"kind": "wait", "ms": 800}],
+            "hold_ms": 1400,
+        },
+        {
+            "title": (headings[1] if len(headings) >= 2 else "Core Capabilities")[:200],
+            "say": str(claim_1)[:2000],
+            "do": [
+                {"kind": "scroll", "by": {"x": 0, "y": 480}, "duration_ms": 600},
+                {"kind": "wait", "ms": 600},
+            ],
+            "hold_ms": 1400,
+        },
+        {
+            "title": (headings[2] if len(headings) >= 3 else "Architecture & Workflow")[:200],
+            "say": str(claim_2)[:2000],
+            "do": [
+                {"kind": "scroll", "by": {"x": 0, "y": 540}, "duration_ms": 650},
+                {"kind": "wait", "ms": 600},
+            ],
+            "hold_ms": 1400,
+        },
+        {
+            "title": (headings[3] if len(headings) >= 4 else "Pricing, Docs & Next Steps")[:200],
+            "say": str(claim_3)[:2000],
+            "do": [
+                {"kind": "scroll", "by": {"x": 0, "y": 500}, "duration_ms": 650},
+                {"kind": "wait", "ms": 600},
+            ],
+            "hold_ms": 1500,
+        },
+    ]
+    return sanitize_video_beats(raw_beats)
 
 
 def extract_headings(markdown: str, limit: int = 8) -> list[str]:
@@ -275,8 +491,11 @@ def _normalize_artifact(art: dict[str, Any]) -> dict[str, Any]:
     direct_url = str(art.get("url") or "")
     filename = _artifact_filename(kind, content_type)
     proxy_url = f"./api/artifacts/{art_id}/{filename}" if art_id else None
-    # Prefer the signed usercontent.b3os.org (or data:) URL directly; proxy_url acts as 24h refresh fallback.
-    display_url = direct_url if direct_url else proxy_url
+    # Use proxy_url so Render assets auto-refresh via 307 after 24h expiry; keep inline data: URIs for DEMO_MODE.
+    if direct_url.startswith("data:"):
+        display_url = direct_url
+    else:
+        display_url = proxy_url or direct_url or None
     return {
         "id": art_id,
         "kind": kind,
@@ -285,6 +504,8 @@ def _normalize_artifact(art: dict[str, Any]) -> dict[str, Any]:
         "height": art.get("height"),
         "bytes": art.get("bytes"),
         "duration_ms": art.get("duration_ms"),
+        "url_expires_at": art.get("url_expires_at"),
+        "expires_at": art.get("expires_at"),
         "url": display_url,
         "proxy_url": proxy_url,
         "direct_url": direct_url or None,
@@ -577,6 +798,7 @@ class LaunchDirector:
         self.client = client
         self.hub = EventHub()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._screenshot_sem = client._screenshot_sem
 
     def _emit(
         self,
@@ -585,8 +807,12 @@ class LaunchDirector:
         event_type: str,
         stage: str,
         payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        ev = self.store.append_event(kit_id, event_type=event_type, stage=stage, payload=payload)
+    ) -> dict[str, Any] | None:
+        try:
+            ev = self.store.append_event(kit_id, event_type=event_type, stage=stage, payload=payload)
+        except sqlite3.IntegrityError:
+            # Kit row was deleted while a background stage was still finishing.
+            return None
         self.hub.publish(kit_id, ev)
         return ev
 
@@ -635,6 +861,16 @@ class LaunchDirector:
         task.add_done_callback(lambda _t: self._tasks.pop(kit_id, None))
         return kit
 
+    async def cancel_run(self, kit_id: str) -> bool:
+        """Cancel and await any active background task for a kit (e.g. before DELETE)."""
+        task = self._tasks.pop(kit_id, None)
+        if task is None:
+            return False
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return True
+
     async def shutdown(self) -> None:
         tasks = list(self._tasks.values())
         for t in tasks:
@@ -653,21 +889,30 @@ class LaunchDirector:
         scrape_markdown: str,
         headings: list[str],
         links: list[str],
+        description: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         default_goal = demo_goal_override or build_default_demo_goal(url, product_name, headings, links)
+        fallback_queries = build_hn_fallback_queries(
+            url=url,
+            product_name=product_name,
+            headings=headings,
+            description=description,
+            markdown=scrape_markdown,
+        )
         default_plan = {
             "product_name": product_name,
             "tagline": headings[0] if headings else product_name,
             "category": "software tool",
-            "hn_query": product_name,
-            "show_hn_query": " ".join(product_name.split()[:3]),
+            "hn_query": fallback_queries[0] if fallback_queries else product_name,
+            "show_hn_query": fallback_queries[1] if len(fallback_queries) > 1 else (fallback_queries[0] if fallback_queries else product_name),
             "demo_goal": default_goal,
             "key_claims": headings[:5],
         }
         system_prompt = (
             "You plan launch research and a browser demo video goal from a scraped product page. "
-            "Return strict JSON matching the schema. Keep HN search queries short (2-4 concrete category words) "
-            "so Algolia HN returns relevant competitor threads. Keep demo_goal one concrete sentence under 360 chars."
+            "Return strict JSON matching the schema. Keep HN search queries short (2-3 broad category words, "
+            "NOT the new product's own brand name or domain) so Algolia HN AND-search returns relevant "
+            "competitor and Show HN threads. Keep demo_goal one concrete sentence under 360 chars."
         )
         user_prompt = (
             f"Target URL: {url}\n"
@@ -779,7 +1024,13 @@ class LaunchDirector:
         normalized = normalize_synthesized_kit(raw, product_name, hn_stories)
         return normalized, meta, elapsed_ms
 
-    async def _poll_video(self, kit_id: str, video_id: str, initial_retry_after: int | None) -> tuple[dict[str, Any], int]:
+    async def _poll_video(
+        self,
+        kit_id: str,
+        video_id: str,
+        initial_retry_after: int | None,
+        sent_beats: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], int]:
         deadline = time.monotonic() + self.settings.video_poll_timeout_s
         polls = 0
         delay = float(initial_retry_after) if initial_retry_after and initial_retry_after > 0 else self.settings.video_poll_interval_s
@@ -792,7 +1043,7 @@ class LaunchDirector:
             latest, poll_ms = await self.client.get_render_video(video_id)
             status = str(latest.get("status") or "running").lower()
             progress = latest.get("progress") or {}
-            beats = (latest.get("goal") or {}).get("beats") if isinstance(latest.get("goal"), dict) else []
+            beats = latest.get("beats") if isinstance(latest.get("beats"), list) else sent_beats
             self._emit(
                 kit_id,
                 event_type="video.progress",
@@ -803,7 +1054,7 @@ class LaunchDirector:
                     "poll": polls,
                     "duration_ms": poll_ms,
                     "progress": progress,
-                    "beats_count": len(beats) if isinstance(beats, list) else 0,
+                    "beats_count": len(beats),
                     "message": f"Render video {video_id}: {status} (poll #{polls})",
                 },
             )
@@ -848,10 +1099,13 @@ class LaunchDirector:
             scrape_links = [str(x) for x in (scrape_raw.get("links") or []) if x]
             scrape_meta = scrape_raw.get("metadata") if isinstance(scrape_raw.get("metadata"), dict) else {}
             headings = extract_headings(scrape_md)
+            site_name = _extract_site_name(scrape_meta)
+            page_title = _extract_page_title(scrape_meta)
             product_name = infer_product_name(
                 final_url,
                 override=product_name_override,
-                title=str(scrape_meta.get("title") or "") or (headings[0] if headings else None),
+                title=page_title or (headings[0] if headings else None),
+                site_name=site_name,
             )
 
             scrape_summary = {
@@ -905,9 +1159,12 @@ class LaunchDirector:
                 scrape_markdown=scrape_md,
                 headings=headings,
                 links=scrape_links,
+                description=str(scrape_meta.get("description") or "") or None,
             )
             if not product_name_override and plan.get("product_name"):
-                product_name = str(plan["product_name"])
+                planned_name = str(plan["product_name"]).strip()
+                if planned_name and planned_name.lower() != product_name.lower():
+                    product_name = planned_name
             demo_goal = str(plan["demo_goal"])
             if plan_trace:
                 trace.append(plan_trace)
@@ -947,27 +1204,48 @@ class LaunchDirector:
             async def run_hn_recon() -> dict[str, Any]:
                 buckets: list[list[dict[str, Any]]] = []
                 queries_run: list[dict[str, Any]] = []
-                for q, item_type, limit in [
-                    (plan["hn_query"], "story", 10),
-                    (plan["show_hn_query"], "show_hn", 8),
-                ]:
+                tried: set[tuple[str, str]] = set()
+
+                async def _exec_hn_query(q: str, item_type: str, limit: int, *, is_fallback: bool = False) -> int:
+                    clean_q = " ".join((q or "").split()).strip()
+                    if not clean_q:
+                        return 0
+                    key = (clean_q.lower(), item_type)
+                    if key in tried:
+                        return 0
+                    tried.add(key)
                     try:
                         res, elapsed = await self.client.search_hacker_news(
-                            q, item_type=item_type, hits_per_page=limit
+                            clean_q, item_type=item_type, hits_per_page=limit
                         )
                         out = res.get("output") if isinstance(res.get("output"), dict) else {}
-                        stories = out.get("stories") if isinstance(out.get("stories"), list) else []
-                        buckets.append(stories)
-                        queries_run.append({"query": q, "type": item_type, "count": len(stories), "ms": elapsed})
+                        raw_stories = out.get("stories")
+                        if not isinstance(raw_stories, list):
+                            raw_stories = out.get("hits") if isinstance(out.get("hits"), list) else []
+                        buckets.append(raw_stories)
+                        queries_run.append(
+                            {
+                                "query": clean_q,
+                                "type": item_type,
+                                "count": len(raw_stories),
+                                "ms": elapsed,
+                                **({"fallback": True} if is_fallback else {}),
+                            }
+                        )
                         trace.append(
                             {
                                 "stage": "hn_recon",
                                 "endpoint": "POST /v1/actions/call (io.b3os/hacker-news/search@1)",
                                 "status": "ok",
                                 "duration_ms": elapsed,
-                                "detail": f"type={item_type} query='{q}' -> {len(stories)} threads",
+                                "detail": (
+                                    f"fallback type={item_type} query='{clean_q}' -> {len(raw_stories)} threads"
+                                    if is_fallback
+                                    else f"type={item_type} query='{clean_q}' -> {len(raw_stories)} threads"
+                                ),
                             }
                         )
+                        return len(raw_stories)
                     except B3IQAPIError as exc:
                         warnings.append(exc.to_dict())
                         trace.append(
@@ -979,7 +1257,41 @@ class LaunchDirector:
                                 "detail": exc.message,
                             }
                         )
+                        return 0
+
+                for q, item_type, limit in [
+                    (plan["hn_query"], "story", 10),
+                    (plan["show_hn_query"], "show_hn", 8),
+                ]:
+                    await _exec_hn_query(q, item_type, limit)
+
                 merged = _dedupe_hn_stories(buckets, limit=12)
+
+                # If narrow/brand queries returned too few threads, broaden to extracted category keywords
+                if len(merged) < 2:
+                    fallback_terms = build_hn_fallback_queries(
+                        url=final_url,
+                        product_name=product_name,
+                        category=str(plan.get("category") or ""),
+                        tagline=str(plan.get("tagline") or ""),
+                        headings=headings,
+                        description=str(scrape_meta.get("description") or "") or None,
+                        markdown=scrape_md,
+                    )
+                    fallback_attempts = 0
+                    for term in fallback_terms:
+                        if len(merged) >= 3 or fallback_attempts >= 4:
+                            break
+                        fallback_attempts += 1
+                        # Alternate story and show_hn when first fallback already returned stories
+                        target_type = "show_hn" if len(merged) >= 1 and fallback_attempts > 1 else "story"
+                        await _exec_hn_query(term, target_type, 8, is_fallback=True)
+                        merged = _dedupe_hn_stories(buckets, limit=12)
+                        if len(merged) < 3 and target_type == "story" and fallback_attempts < 4:
+                            fallback_attempts += 1
+                            await _exec_hn_query(term, "show_hn", 6, is_fallback=True)
+                            merged = _dedupe_hn_stories(buckets, limit=12)
+
                 self._emit(
                     kit_id,
                     event_type="stage.completed",
@@ -1037,11 +1349,18 @@ class LaunchDirector:
 
             async def run_demo_video() -> dict[str, Any]:
                 if not record_video:
-                    return {"status": "skipped", "goal": demo_goal, "artifacts": []}
+                    return {"status": "skipped", "goal": demo_goal, "beats": [], "artifacts": []}
+                sent_beats = build_video_beats(
+                    url=final_url,
+                    product_name=product_name,
+                    demo_goal=demo_goal,
+                    headings=headings,
+                    key_claims=plan.get("key_claims") or [],
+                )
                 try:
                     created, create_ms, retry_after = await self.client.create_render_video(
                         final_url,
-                        goal=demo_goal,
+                        beats=sent_beats,
                         formats=["mp4", "gif", "poster"],
                     )
                     vid_id = str(created.get("id") or "")
@@ -1052,7 +1371,7 @@ class LaunchDirector:
                             "endpoint": "POST /v1/render/videos",
                             "status": "ok",
                             "duration_ms": create_ms,
-                            "detail": f"Created {vid_id} ({status})",
+                            "detail": f"Created {vid_id} ({status}, {len(sent_beats)} beats)",
                         }
                     )
                     self._emit(
@@ -1063,23 +1382,28 @@ class LaunchDirector:
                             "video_id": vid_id,
                             "status": status,
                             "poll": 0,
+                            "beats_count": len(sent_beats),
                             "message": f"Render video job {vid_id} accepted ({status})",
                         },
                     )
                     final_vid = created
                     polls = 0
                     if vid_id and status not in TERMINAL_VIDEO_STATUSES:
-                        final_vid, polls = await self._poll_video(kit_id, vid_id, retry_after)
+                        final_vid, polls = await self._poll_video(kit_id, vid_id, retry_after, sent_beats)
 
                     final_status = str(final_vid.get("status") or "failed").lower()
                     result = final_vid.get("result") if isinstance(final_vid.get("result"), dict) else {}
                     arts = [_normalize_artifact(a) for a in (result.get("artifacts") or []) if isinstance(a, dict)]
                     by_kind = {a["kind"]: a for a in arts}
-                    mp4_art = by_kind.get("mp4") or {}
-                    gif_art = by_kind.get("gif") or {}
-                    poster_art = by_kind.get("poster") or {}
-                    goal_obj = final_vid.get("goal") if isinstance(final_vid.get("goal"), dict) else {}
-                    beats = goal_obj.get("beats") if isinstance(goal_obj.get("beats"), list) else []
+                    mp4_art = by_kind.get("mp4") or next(
+                        (a for a in arts if "mp4" in str(a.get("content_type") or "").lower()), {}
+                    )
+                    gif_art = by_kind.get("gif") or next(
+                        (a for a in arts if "gif" in str(a.get("content_type") or "").lower()), {}
+                    )
+                    poster_art = by_kind.get("poster") or by_kind.get("image") or {}
+                    returned_beats = final_vid.get("beats") if isinstance(final_vid.get("beats"), list) else []
+                    beats = returned_beats if returned_beats else sent_beats
 
                     if final_status != "succeeded":
                         err_info = final_vid.get("error") or {
@@ -1102,9 +1426,9 @@ class LaunchDirector:
                         "status": final_status,
                         "goal": demo_goal,
                         "polls": polls,
-                        "duration_ms": result.get("duration_ms"),
-                        "width": result.get("width"),
-                        "height": result.get("height"),
+                        "duration_ms": result.get("duration_ms") or mp4_art.get("duration_ms"),
+                        "width": result.get("width") or mp4_art.get("width"),
+                        "height": result.get("height") or mp4_art.get("height"),
                         "fps": result.get("fps"),
                         "mp4_url": mp4_art.get("url"),
                         "proxy_mp4_url": mp4_art.get("proxy_url"),
@@ -1112,7 +1436,7 @@ class LaunchDirector:
                         "gif_url": gif_art.get("url"),
                         "proxy_gif_url": gif_art.get("proxy_url"),
                         "direct_gif_url": gif_art.get("direct_url"),
-                        "poster_url": poster_art.get("url") or final_vid.get("poster_url"),
+                        "poster_url": poster_art.get("url"),
                         "proxy_poster_url": poster_art.get("proxy_url"),
                         "direct_poster_url": poster_art.get("direct_url"),
                         "beats": beats,
@@ -1131,7 +1455,13 @@ class LaunchDirector:
                             "detail": exc.message,
                         }
                     )
-                    return {"status": "failed", "goal": demo_goal, "artifacts": [], "error": exc.to_dict()}
+                    return {
+                        "status": "failed",
+                        "goal": demo_goal,
+                        "beats": sent_beats,
+                        "artifacts": [],
+                        "error": exc.to_dict(),
+                    }
 
             hn_data, desktop_shot, mobile_shot, video_data = await asyncio.gather(
                 run_hn_recon(),
@@ -1205,8 +1535,18 @@ class LaunchDirector:
             hygiene = audit_copy_hygiene(
                 synthesized,
                 hn_story_count=len(hn_data.get("stories") or []),
-                has_video=bool(video_data.get("mp4_url") or video_data.get("poster_url")),
-                has_screenshots=bool(desktop_shot.get("url") or mobile_shot.get("url")),
+                has_video=bool(
+                    video_data.get("proxy_mp4_url")
+                    or video_data.get("mp4_url")
+                    or video_data.get("proxy_poster_url")
+                    or video_data.get("poster_url")
+                ),
+                has_screenshots=bool(
+                    desktop_shot.get("proxy_url")
+                    or desktop_shot.get("url")
+                    or mobile_shot.get("proxy_url")
+                    or mobile_shot.get("url")
+                ),
             )
 
             temp_record = {
@@ -1246,12 +1586,15 @@ class LaunchDirector:
             )
 
         except asyncio.CancelledError:
-            self.store.update_kit(
-                kit_id,
-                status="failed",
-                stage="canceled",
-                error={"code": "canceled", "message": "Launch kit run was canceled during shutdown"},
-            )
+            try:
+                self.store.update_kit(
+                    kit_id,
+                    status="failed",
+                    stage="canceled",
+                    error={"code": "canceled", "message": "Launch kit run was canceled"},
+                )
+            except sqlite3.Error:
+                pass
             raise
         except B3IQAPIError as exc:
             err_dict = exc.to_dict()
@@ -1329,18 +1672,31 @@ class LaunchDirector:
         resolved_name = infer_product_name(
             url,
             override=product_name,
-            title=str(scrape_meta.get("title") or "") or (headings[0] if headings else None),
+            title=_extract_page_title(scrape_meta) or (headings[0] if headings else None),
+            site_name=_extract_site_name(scrape_meta),
         )
         resolved_goal = demo_goal or build_default_demo_goal(url, resolved_name, headings, links)
 
         stories = _dedupe_hn_stories([hn_stories]) if hn_stories else []
         if not stories:
-            try:
-                hn_res, _ = await self.client.search_hacker_news(resolved_name, item_type="story", hits_per_page=8)
-                out = hn_res.get("output") if isinstance(hn_res.get("output"), dict) else {}
-                stories = _dedupe_hn_stories([out.get("stories") or []])
-            except B3IQAPIError:
-                stories = []
+            candidate_queries = [resolved_name] + build_hn_fallback_queries(
+                url=url,
+                product_name=resolved_name,
+                headings=headings,
+                description=str(scrape_meta.get("description") or "") or None,
+                markdown=md,
+            )[:3]
+            for q in candidate_queries:
+                try:
+                    hn_res, _ = await self.client.search_hacker_news(q, item_type="story", hits_per_page=8)
+                    out = hn_res.get("output") if isinstance(hn_res.get("output"), dict) else {}
+                    raw_stories = out.get("stories") or out.get("hits") or []
+                    stories = _dedupe_hn_stories([raw_stories])
+                    if stories:
+                        break
+                except B3IQAPIError:
+                    stories = []
+                    break
 
         synthesized, _meta, _ms = await self._synthesize_launch_kit(
             url=url,

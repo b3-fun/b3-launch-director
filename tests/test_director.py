@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -13,9 +15,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.b3iq_client import B3IQClient
-from app.config import Settings
-from app.director import audit_copy_hygiene, infer_product_name
+from app.b3iq_client import B3IQAPIError, B3IQClient
+from app.config import Settings, is_placeholder_api_key, resolve_api_key
+from app.db import KitStore
+from app.director import audit_copy_hygiene, build_hn_fallback_queries, infer_product_name
 from app.main import create_app
 from app.models import normalize_target_url
 from app.og_card import render_og_svg
@@ -299,11 +302,24 @@ class MockB3IQGateway:
                 },
             )
 
-        # 4. B3IQ Render Videos (Create + Poll)
+        # 4. B3IQ Render Videos (Create + Poll) — strict B3OS OpenAPI VideoCreateRequest schema
         if request.method == "POST" and path == "/v1/render/videos":
             assert body is not None
+            allowed_top_keys = {"source", "beats", "voice", "formats", "output", "style"}
+            assert set(body.keys()).issubset(allowed_top_keys)
+            assert "goal" not in body
             assert body["source"]["url"].startswith("http")
-            assert "goal" in body and "beats" not in body
+            assert body["voice"] is None
+            assert isinstance(body["beats"], list) and len(body["beats"]) >= 1
+            for beat in body["beats"]:
+                assert set(beat.keys()).issubset({"title", "say", "do", "hold_ms"})
+                assert isinstance(beat["title"], str) and 1 <= len(beat["title"]) <= 200
+                if "say" in beat:
+                    assert isinstance(beat["say"], str) and len(beat["say"]) <= 2000
+                assert isinstance(beat["do"], list) and len(beat["do"]) >= 1
+                for step in beat["do"]:
+                    assert step["kind"] in {"wait", "scroll"}
+                assert isinstance(beat["hold_ms"], int) and 0 <= beat["hold_ms"] <= 10000
             assert set(body["formats"]) == {"mp4", "gif", "poster"}
             assert body["output"] == {"width": 1280, "height": 720, "fps": 24}
             assert body["style"]["click_effect"] == "ripple"
@@ -316,7 +332,6 @@ class MockB3IQGateway:
                     "status": "queued",
                     "queue_position": 1,
                     "source": body["source"],
-                    "goal": {"text": body["goal"], "beats": []},
                 },
             )
 
@@ -329,8 +344,7 @@ class MockB3IQGateway:
                         "id": "vid_01m5t4yg394wegr3j4y01qb363",
                         "object": "video",
                         "status": "running",
-                        "progress": {"completed": 2, "total": 4, "unit": "steps"},
-                        "goal": {"beats": [{"title": "Hero", "say": "Show headline"}]},
+                        "progress": {"completed": 2, "total": 4, "unit": "beats"},
                     },
                 )
             return httpx.Response(
@@ -339,18 +353,12 @@ class MockB3IQGateway:
                     "id": "vid_01m5t4yg394wegr3j4y01qb363",
                     "object": "video",
                     "status": "succeeded",
-                    "progress": {"completed": 4, "total": 4, "unit": "steps"},
-                    "goal": {
-                        "beats": [
-                            {"title": "Hero", "say": "Frame headline and CLI install snippet."},
-                            {"title": "Benchmarks", "say": "Scroll through 140 ms clone benchmarks."},
-                        ]
-                    },
+                    "progress": {"completed": 4, "total": 4, "unit": "beats"},
                     "result": {
                         "duration_ms": 11200,
                         "width": 1280,
                         "height": 720,
-                        "fps": 30,
+                        "fps": 24,
                         "artifacts": [
                             {
                                 "id": "art_mp4_0123456789abcdefgh",
@@ -362,6 +370,8 @@ class MockB3IQGateway:
                                 "bytes": len(self.mp4_bytes),
                                 "duration_ms": 11200,
                                 "url": "https://usercontent.b3os.org/a/art_mp4/video.mp4",
+                                "url_expires_at": "2026-12-12T00:00:00Z",
+                                "expires_at": "2026-12-18T00:00:00Z",
                             },
                             {
                                 "id": "art_gif_0123456789abcdefgh",
@@ -371,7 +381,10 @@ class MockB3IQGateway:
                                 "width": 640,
                                 "height": 360,
                                 "bytes": len(self.gif_bytes),
+                                "duration_ms": 11200,
                                 "url": "https://usercontent.b3os.org/a/art_gif/video.gif",
+                                "url_expires_at": "2026-12-12T00:00:00Z",
+                                "expires_at": "2026-12-18T00:00:00Z",
                             },
                             {
                                 "id": "art_pst_0123456789abcdefgh",
@@ -381,7 +394,10 @@ class MockB3IQGateway:
                                 "width": 1280,
                                 "height": 720,
                                 "bytes": len(self.png_bytes),
+                                "duration_ms": None,
                                 "url": "https://usercontent.b3os.org/a/art_pst/poster.png",
+                                "url_expires_at": "2026-12-12T00:00:00Z",
+                                "expires_at": "2026-12-18T00:00:00Z",
                             },
                         ],
                     },
@@ -552,6 +568,9 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
             assert r.status_code == 200
             assert "private, no-cache" in r.headers["cache-control"]
 
+        fav_ico = tc.get("/favicon.ico")
+        assert fav_ico.status_code in {200, 204}
+
         for font_asset in ("/manrope.woff2", "/geist-mono.woff2"):
             fr = tc.get(font_asset)
             assert fr.status_code == 200
@@ -600,12 +619,17 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert len(kit["kit"]["x_thread"]) == 5
         assert len(kit["hn"]["stories"]) == 2
         assert kit["media"]["video"]["status"] == "succeeded"
-        assert kit["media"]["video"]["mp4_url"] == "https://usercontent.b3os.org/a/art_mp4/video.mp4"
         assert kit["media"]["video"]["proxy_mp4_url"].startswith("./api/artifacts/art_mp4_")
-        assert kit["media"]["video"]["gif_url"] == "https://usercontent.b3os.org/a/art_gif/video.gif"
-        assert kit["media"]["desktop_screenshot"]["url"].startswith("https://usercontent.b3os.org/a/art_shot_1440x900_")
+        assert kit["media"]["video"]["mp4_url"] == kit["media"]["video"]["proxy_mp4_url"]
+        assert kit["media"]["video"]["direct_mp4_url"] == "https://usercontent.b3os.org/a/art_mp4/video.mp4"
+        assert kit["media"]["video"]["gif_url"] == kit["media"]["video"]["proxy_gif_url"]
+        assert kit["media"]["video"]["poster_url"] == kit["media"]["video"]["proxy_poster_url"]
+        assert len(kit["media"]["video"]["beats"]) >= 2
+        assert kit["media"]["desktop_screenshot"]["url"] == kit["media"]["desktop_screenshot"]["proxy_url"]
+        assert kit["media"]["desktop_screenshot"]["url"].startswith("./api/artifacts/art_shot_1440x900_")
         assert kit["media"]["desktop_screenshot"]["artifact_id"].startswith("art_shot_1440x900_")
-        assert kit["media"]["mobile_screenshot"]["url"].startswith("https://usercontent.b3os.org/a/art_shot_390x844_")
+        assert kit["media"]["mobile_screenshot"]["url"] == kit["media"]["mobile_screenshot"]["proxy_url"]
+        assert kit["media"]["mobile_screenshot"]["url"].startswith("./api/artifacts/art_shot_390x844_")
         assert kit["hygiene"]["score"] == 100
 
         # Verify exact B3IQ gateway calls & zero-secret in-sandbox auth
@@ -617,17 +641,15 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert ("GET", "/v1/render/videos/vid_01m5t4yg394wegr3j4y01qb363") in called_paths
         assert ("POST", "/v1/infer/chat/completions") in called_paths
 
-        # Artifact endpoint refreshes signed usercontent URL (307) and supports HTTP Range proxy (206)
+        # Artifact endpoint ALWAYS refreshes signed usercontent URL via 307 (including on Range requests!)
         mp4_path = kit["media"]["video"]["proxy_mp4_url"].removeprefix(".")
         refreshed = tc.get(mp4_path, follow_redirects=False)
         assert refreshed.status_code == 307
         assert refreshed.headers["location"].startswith("https://usercontent.b3os.org/a/art_mp4_")
 
-        ranged = tc.get(mp4_path, headers={"Range": "bytes=0-15"})
-        assert ranged.status_code == 206
-        assert ranged.headers["content-type"] == "video/mp4"
-        assert ranged.headers["content-range"].startswith("bytes 0-15/")
-        assert len(ranged.content) == 16
+        ranged = tc.get(mp4_path, headers={"Range": "bytes=0-15"}, follow_redirects=False)
+        assert ranged.status_code == 307
+        assert ranged.headers["location"].startswith("https://usercontent.b3os.org/a/art_mp4_")
 
         # OG SVG endpoint
         og = tc.get(f"/api/kits/{kit_id}/og.svg")
@@ -646,12 +668,15 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert listing.json()["total"] == 1
         assert listing.json()["items"][0]["id"] == kit_id
 
-        # Markdown export
+        # Markdown export uses durable proxy_url links (never 24h-expiring usercontent URLs)
         md_resp = tc.get(f"/api/kits/{kit_id}/export.md")
         assert md_resp.status_code == 200
         assert "pgbranch-launch-kit.md" in md_resp.headers["content-disposition"]
         assert "Show HN: pgbranch" in md_resp.text
         assert "https://news.ycombinator.com/item?id=41001122" in md_resp.text
+        assert kit["media"]["video"]["proxy_mp4_url"] in md_resp.text
+        assert kit["media"]["desktop_screenshot"]["proxy_url"] in md_resp.text
+        assert "usercontent.b3os.org" not in md_resp.text
 
         # ZIP export bundle
         zip_resp = tc.get(f"/api/kits/{kit_id}/export.zip")
@@ -689,6 +714,8 @@ def test_upstream_failure_surfaces_honest_structured_error_without_faking(tmp_pa
         b3iq_api_key="",
         data_dir=tmp_path,
         demo_mode=False,
+        retry_base_delay_s=0.01,
+        retry_max_delay_s=0.02,
     )
     http_client = httpx.AsyncClient(
         base_url=settings.b3iq_api_url,
@@ -790,4 +817,425 @@ def test_input_and_artifact_security_validation(tmp_path: Path) -> None:
 
         missing_kit = tc.get("/api/kits/kit_does_not_exist")
         assert missing_kit.status_code == 404
+
+
+# ── New Regression & Hardening Tests ─────────────────────────────────────────
+
+
+def test_brand_capitalization_preserves_acronyms_and_scraped_metadata() -> None:
+    assert infer_product_name("https://b3iq.org") == "B3IQ"
+    assert infer_product_name("https://b3os.org") == "B3OS"
+    assert infer_product_name("https://myapi.dev") == "MyAPI"
+    assert infer_product_name("https://duckdb.org") == "DuckDB"
+    assert infer_product_name("https://ai-sdk.dev") == "AI SDK"
+    assert infer_product_name("https://fastml.io") == "FastML"
+    assert infer_product_name("https://openui.dev") == "OpenUI"
+    assert infer_product_name("https://devhq.io") == "DevHQ"
+    assert infer_product_name("https://sqlcli.dev") == "SQLCLI"
+    # Common non-acronym English words should not be mangled
+    assert infer_product_name("https://cosmos.dev") == "Cosmos"
+    assert infer_product_name("https://flux.io") == "Flux"
+    # Scraped og:site_name and <title> casing preserved verbatim
+    assert infer_product_name("https://b3iq.org", site_name="B3IQ") == "B3IQ"
+    assert infer_product_name("https://example.com", site_name="acmeAI") == "acmeAI"
+    assert infer_product_name("https://b3iq.org", title="Agent Cloud — B3IQ") == "B3IQ"
+    assert infer_product_name("https://myapi.dev", title="MyAPI: Fast REST Gateway") == "MyAPI"
+
+
+def test_hn_recon_falls_back_to_category_keywords_when_brand_returns_zero(tmp_path: Path) -> None:
+    gateway = MockB3IQGateway()
+    hn_queries_seen: list[tuple[str, str]] = []
+
+    def handler_with_narrow_hn_misses(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/vision/scrape":
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={
+                    "object": "scrape",
+                    "url": body["url"],
+                    "final_url": body["url"],
+                    "status_code": 200,
+                    "tier": "browser",
+                    "markdown": (
+                        "# B3IQ — Autonomous AI Agent Infrastructure\n\n"
+                        "Deploy sandboxed AI agents with platform inference, browser rendering, and action packs.\n"
+                        "## Features\n- Isolated sandbox runtime\n- Browser rendering API\n"
+                    ),
+                    "links": ["https://b3iq.org/docs", "https://b3iq.org/pricing"],
+                    "metadata": {
+                        "title": "B3IQ — AI Agent Infrastructure",
+                        "og:site_name": "B3IQ",
+                        "description": "Zero-key sandboxed AI agent infrastructure and inference.",
+                    },
+                    "warnings": [],
+                },
+            )
+        if request.method == "POST" and request.url.path == "/v1/infer/chat/completions":
+            body = json.loads(request.content.decode("utf-8"))
+            schema_name = ((body.get("response_format") or {}).get("json_schema") or {}).get("name")
+            if schema_name == "launch_research_plan":
+                # Simulate an overly narrow planner returning brand-specific queries that get 0 HN hits
+                content = json.dumps(
+                    {
+                        "product_name": "B3Iq",  # Also verifies brand casing doesn't regress from B3IQ -> B3Iq
+                        "tagline": "Autonomous AI agent sandboxes",
+                        "category": "AI agent sandbox",
+                        "hn_query": "b3iq.org",
+                        "show_hn_query": "B3IQ platform",
+                        "demo_goal": "Show B3IQ homepage and pricing.",
+                        "key_claims": ["Isolated agent sandboxes", "Platform inference"],
+                    }
+                )
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "chatcmpl-plan",
+                        "model": "b3os/default",
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}}],
+                    },
+                )
+        if request.method == "POST" and request.url.path == "/v1/actions/call":
+            body = json.loads(request.content.decode("utf-8"))
+            q = body["input"]["query"]
+            item_type = body["input"].get("type", "story")
+            hn_queries_seen.append((q, item_type))
+            if "b3iq" in q.lower():
+                return httpx.Response(
+                    200,
+                    json={
+                        "object": "action_result",
+                        "ref": "io.b3os/hacker-news/search@1.0.1",
+                        "output": {"stories": [], "total": 0, "page": 0, "pages": 0},
+                    },
+                )
+            stories = [
+                {
+                    "id": "55001100" if item_type == "story" else "55002200",
+                    "title": f"Show HN: Sandboxed AI agent runtime ({q})" if item_type == "show_hn" else f"Running AI agents in microVM sandboxes ({q})",
+                    "url": "https://github.com/example/agent-sandbox",
+                    "hn_url": f"https://news.ycombinator.com/item?id={'55001100' if item_type == 'story' else '55002200'}",
+                    "author": "agentdev",
+                    "points": 240,
+                    "comments": 110,
+                    "created_at": "2026-09-01T12:00:00Z",
+                }
+            ]
+            return httpx.Response(
+                200,
+                json={
+                    "object": "action_result",
+                    "ref": "io.b3os/hacker-news/search@1.0.1",
+                    "output": {"stories": stories, "total": len(stories), "page": 0, "pages": 1},
+                },
+            )
+        return gateway.handler(request)
+
+    fallback_list = build_hn_fallback_queries(
+        url="https://b3iq.org",
+        product_name="B3IQ",
+        category="AI agent sandbox",
+        headings=["B3IQ — Autonomous AI Agent Infrastructure"],
+        markdown="Deploy sandboxed AI agents with platform inference.",
+    )
+    assert fallback_list
+    assert all("b3iq" not in q.lower() for q in fallback_list)
+
+    settings = Settings(data_dir=tmp_path, demo_mode=False, video_poll_interval_s=0.05)
+    http_client = httpx.AsyncClient(
+        base_url=settings.b3iq_api_url,
+        transport=httpx.MockTransport(handler_with_narrow_hn_misses),
+    )
+    app = create_app(settings, client=B3IQClient(settings, http_client=http_client))
+
+    with TestClient(app) as tc:
+        created = tc.post("/api/kits", json={"url": "https://b3iq.org", "record_video": False})
+        assert created.status_code == 201
+        kit_id = created.json()["id"]
+        with tc.stream("GET", f"/api/kits/{kit_id}/stream") as stream:
+            for _ in stream.iter_lines():
+                pass
+        kit = tc.get(f"/api/kits/{kit_id}").json()
+        assert kit["status"] == "completed"
+        assert kit["product_name"] == "B3IQ"
+        assert len(kit["hn"]["stories"]) >= 2
+        assert any(q.get("fallback") for q in kit["hn"]["queries"])
+        assert len(hn_queries_seen) > 2
+
+
+@pytest.mark.asyncio
+async def test_b3iq_client_retries_429_and_503_with_retry_after_cap_and_no_4xx_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleep_delays.append(delay)
+
+    monkeypatch.setattr("app.b3iq_client.asyncio.sleep", fake_sleep)
+
+    # 1. Succeeds after 3 retries (429 with Retry-After > 5s capped at 5s, 503 with Retry-After=1, 429 backoff)
+    attempts = {"n": 0}
+
+    def retry_handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": "30"},
+                json={"error": {"code": "concurrency_limited", "message": "Too many concurrent renders"}},
+            )
+        if attempts["n"] == 2:
+            return httpx.Response(
+                503,
+                headers={"Retry-After": "1"},
+                json={"error": {"code": "node_unavailable", "message": "Render node restarting"}},
+            )
+        if attempts["n"] == 3:
+            return httpx.Response(
+                429,
+                json={"error": {"code": "concurrency_limited", "message": "Rate limited"}},
+            )
+        return httpx.Response(200, json={"object": "scrape", "url": "https://example.com", "markdown": "ok"})
+
+    settings = Settings(retry_max_retries=3, retry_base_delay_s=0.25, retry_max_delay_s=5.0)
+    http_client = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(retry_handler))
+    client = B3IQClient(settings, http_client=http_client)
+    try:
+        payload, _ = await client.vision_scrape("https://example.com")
+        assert payload["markdown"] == "ok"
+        assert attempts["n"] == 4
+        assert sleep_delays[0] == 5.0  # Retry-After: 30 capped at 5.0s
+        assert sleep_delays[1] == 1.0  # Retry-After: 1 respected
+        assert sleep_delays[2] == pytest.approx(1.0)  # 0.25 * 2**2 = 1.0s
+    finally:
+        await http_client.aclose()
+
+    # 2. Retry exhaustion on persistent 429 raises B3IQAPIError after 1 + 3 = 4 attempts
+    sleep_delays.clear()
+    exhaust_calls = {"n": 0}
+
+    def always_429(request: httpx.Request) -> httpx.Response:
+        exhaust_calls["n"] += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "12"},
+            json={"error": {"code": "concurrency_limited", "message": "Still rate limited"}},
+        )
+
+    hc_429 = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(always_429))
+    c_429 = B3IQClient(settings, http_client=hc_429)
+    try:
+        with pytest.raises(B3IQAPIError) as exc_429:
+            await c_429.vision_scrape("https://example.com")
+        assert exc_429.value.status_code == 429
+        assert exc_429.value.code == "concurrency_limited"
+        assert exhaust_calls["n"] == 4
+        assert sleep_delays == [5.0, 5.0, 5.0]
+    finally:
+        await hc_429.aclose()
+
+    # 3. Never retries 400 / 401 / 403 / 404
+    for status_code in (400, 401, 403, 404):
+        sleep_delays.clear()
+        calls = {"n": 0}
+
+        def non_retry_handler(request: httpx.Request, code: int = status_code) -> httpx.Response:
+            calls["n"] += 1
+            return httpx.Response(code, json={"error": {"code": f"err_{code}", "message": "Client error"}})
+
+        hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(non_retry_handler))
+        c = B3IQClient(settings, http_client=hc)
+        try:
+            with pytest.raises(B3IQAPIError) as exc_info:
+                await c.vision_scrape("https://example.com")
+            assert exc_info.value.status_code == status_code
+            assert calls["n"] == 1
+            assert sleep_delays == []
+        finally:
+            await hc.aclose()
+
+
+def test_placeholder_api_keys_filtered_and_b3os_api_key_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    for placeholder in (
+        "",
+        "in-sandbox",
+        "your-b3iq-api-key-here",
+        "replace-me",
+        "changeme",
+        "YOUR_API_KEY",
+        "<your-key>",
+    ):
+        assert is_placeholder_api_key(placeholder) is True
+
+    assert is_placeholder_api_key("b3_live_real_secret_key_99") is False
+    assert resolve_api_key("your-b3iq-api-key-here", "b3os_fallback_real_key") == "b3os_fallback_real_key"
+    assert resolve_api_key("replace-me", "changeme") == ""
+
+    # Env resolution checks B3OS_API_KEY fallback when B3IQ_API_KEY is placeholder
+    monkeypatch.setenv("B3IQ_API_KEY", "your-b3iq-api-key-here")
+    monkeypatch.setenv("B3OS_API_KEY", "b3os_env_secret_123")
+    cfg = Settings.from_env()
+    assert cfg.b3iq_api_key == "b3os_env_secret_123"
+
+    # Client strips placeholder key on non-infer endpoints, uses Bearer in-sandbox on infer endpoints
+    placeholder_cfg = Settings(b3iq_api_key="your-b3iq-api-key-here")
+    client = B3IQClient(placeholder_cfg)
+    assert "Authorization" not in client._headers(for_infer=False)
+    assert client._headers(for_infer=True)["Authorization"] == "Bearer in-sandbox"
+
+    real_cfg = Settings(b3iq_api_key="b3_live_123")
+    real_client = B3IQClient(real_cfg)
+    assert real_client._headers(for_infer=False)["Authorization"] == "Bearer b3_live_123"
+    assert real_client._headers(for_infer=True)["Authorization"] == "Bearer b3_live_123"
+
+
+@pytest.mark.asyncio
+async def test_screenshot_concurrency_semaphore_caps_inflight_at_two() -> None:
+    in_flight = 0
+    max_seen = 0
+
+    class AsyncSlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, max_seen
+            in_flight += 1
+            max_seen = max(max_seen, in_flight)
+            try:
+                await asyncio.sleep(0.04)
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "shot_1",
+                        "object": "screenshot",
+                        "status": "succeeded",
+                        "width": 1440,
+                        "height": 900,
+                        "format": "png",
+                        "artifacts": [],
+                    },
+                )
+            finally:
+                in_flight -= 1
+
+    settings = Settings(retry_base_delay_s=0.01)
+    hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=AsyncSlowTransport())
+    client = B3IQClient(settings, http_client=hc)
+    try:
+        results = await asyncio.gather(
+            *(client.render_screenshot(f"https://example.com/{i}") for i in range(5))
+        )
+        assert len(results) == 5
+        assert max_seen == 2
+    finally:
+        await hc.aclose()
+
+
+def test_healthz_returns_503_when_db_fails_and_favicon_never_404(tmp_path: Path) -> None:
+    app = create_app(Settings(data_dir=tmp_path, demo_mode=True))
+    with TestClient(app) as tc:
+        assert tc.get("/favicon.ico").status_code == 204
+        assert tc.get("/healthz").status_code == 200
+
+        # Simulate DB failure
+        app.state.store.ping = lambda: False  # type: ignore[method-assign]
+        unhealthy = tc.get("/healthz")
+        assert unhealthy.status_code == 503
+        assert unhealthy.json()["ok"] is False
+        assert unhealthy.json()["db"] == "error"
+
+
+def test_db_startup_recovery_marks_leftover_queued_and_running_kits_failed(tmp_path: Path) -> None:
+    db_path = tmp_path / "launch_director.db"
+    store1 = KitStore(db_path)
+    k_queued = store1.create_kit(
+        url="https://queued.example.test",
+        product_name="QueuedApp",
+        audience=None,
+        demo_goal=None,
+        record_video=False,
+        demo_mode=False,
+    )
+    k_running = store1.create_kit(
+        url="https://running.example.test",
+        product_name="RunningApp",
+        audience=None,
+        demo_goal=None,
+        record_video=False,
+        demo_mode=False,
+    )
+    store1.update_kit(k_running["id"], status="running", stage="render_media", progress_pct=45)
+    k_done = store1.create_kit(
+        url="https://done.example.test",
+        product_name="DoneApp",
+        audience=None,
+        demo_goal=None,
+        record_video=False,
+        demo_mode=False,
+    )
+    store1.update_kit(k_done["id"], status="completed", stage="completed", progress_pct=100)
+    store1.close()
+
+    # Re-opening KitStore simulates process startup after crash
+    store2 = KitStore(db_path)
+    try:
+        q_after = store2.get_kit(k_queued["id"])
+        r_after = store2.get_kit(k_running["id"])
+        d_after = store2.get_kit(k_done["id"])
+        assert q_after is not None and q_after["status"] == "failed"
+        assert q_after["error"]["message"] == "Interrupted by server restart"
+        assert r_after is not None and r_after["status"] == "failed"
+        assert r_after["error"]["message"] == "Interrupted by server restart"
+        assert d_after is not None and d_after["status"] == "completed"
+        # Terminal SSE event was also recorded for recovered kits
+        events = store2.list_events(k_running["id"])
+        assert any(e["event_type"] == "kit.failed" for e in events)
+    finally:
+        store2.close()
+
+
+def test_delete_running_kit_cancels_active_task_without_fk_error(tmp_path: Path) -> None:
+    scrape_started = threading.Event()
+
+    class BlockingScrapeTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/vision/scrape":
+                scrape_started.set()
+                await asyncio.sleep(10.0)
+            return httpx.Response(200, json={})
+
+    settings = Settings(data_dir=tmp_path, demo_mode=False, retry_base_delay_s=0.01)
+    hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=BlockingScrapeTransport())
+    app = create_app(settings, client=B3IQClient(settings, http_client=hc))
+
+    with TestClient(app) as tc:
+        created = tc.post("/api/kits", json={"url": "https://slow.example.test", "record_video": False})
+        assert created.status_code == 201
+        kit_id = created.json()["id"]
+        assert scrape_started.wait(timeout=2.0)
+
+        # Delete while pipeline task is actively running
+        deleted = tc.delete(f"/api/kits/{kit_id}")
+        assert deleted.status_code == 200
+        assert deleted.json() == {"ok": True, "deleted_id": kit_id}
+        assert tc.get(f"/api/kits/{kit_id}").status_code == 404
+        assert kit_id not in app.state.director._tasks
+
+        # Direct _emit() after deletion must swallow SQLite FK IntegrityError safely
+        res = app.state.director._emit(
+            kit_id,
+            event_type="stage.completed",
+            stage="scrape",
+            payload={"message": "late event after delete"},
+        )
+        assert res is None
+
+
+def test_demo_artifact_proxy_fallback_serves_svg(tmp_path: Path) -> None:
+    app = create_app(Settings(data_dir=tmp_path, demo_mode=True))
+    with TestClient(app) as tc:
+        resp = tc.get("/api/artifacts/art_demo_shot_1440x900/capture.svg", follow_redirects=False)
+        assert resp.status_code == 200
+        assert "image/svg+xml" in resp.headers["content-type"]
+        assert resp.text.lstrip().startswith("<svg")
+
 

@@ -2,15 +2,24 @@
 
 **Zero-key launch war room built on B3IQ.** Paste any live product URL or GitHub repo — Launch Director scrapes the site with Vision, runs live Hacker News competitor recon, records a B3IQ Render MP4/GIF product tour + desktop/mobile captures, drafts Show HN / X / Product Hunt / LinkedIn copy with cliché hygiene checks, and renders a 1200×630 SVG Open Graph card.
 
-<a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-launch-director">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
-    <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
-  </picture>
-</a>
+<p>
+  <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-launch-director">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
+      <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
+    </picture>
+  </a>&nbsp;
+  <a href="https://launch-director.b3iq.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/try-live-demo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/try-live-demo-light.svg">
+      <img alt="Try Live Demo" src="./assets/try-live-demo-dark.svg" height="38">
+    </picture>
+  </a>
+</p>
 
-<br/>
+> **Try it live:** [launch-director.b3iq.app](https://launch-director.b3iq.app) · **Browse all templates:** [b3iq.org/platform/templates](https://b3iq.org/platform/templates)
 
 ![Launch Director live on B3IQ](./assets/preview.png)
 

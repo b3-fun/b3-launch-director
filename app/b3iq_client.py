@@ -2,17 +2,108 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import email.utils
 import json
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
 import httpx
 
-from app.config import Settings
+from app.config import Settings, is_placeholder_api_key
+from app.models import format_brand_stem
+
+RETRYABLE_STATUS_CODES = frozenset({429, 503})
+MAX_RETRY_AFTER_S = 5.0
+
+
+def _parse_retry_after(headers: httpx.Headers, *, max_delay_s: float) -> float | None:
+    raw = (headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        secs = float(raw)
+        return max(0.0, min(secs, max_delay_s))
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        return max(0.0, min(delta, max_delay_s))
+    except (TypeError, ValueError):
+        return None
+
+
+def _sanitize_script_step(step: dict[str, Any]) -> dict[str, Any] | None:
+    kind = str(step.get("kind") or "").strip().lower()
+    if kind == "wait":
+        ms = max(0, min(10000, int(step.get("ms") if step.get("ms") is not None else 600)))
+        return {"kind": "wait", "ms": ms}
+    if kind == "scroll":
+        by = step.get("by") if isinstance(step.get("by"), dict) else {}
+        x = int(by.get("x") or 0)
+        y = int(by.get("y") or 480)
+        dur = max(
+            0,
+            min(10000, int(step.get("duration_ms") if step.get("duration_ms") is not None else 600)),
+        )
+        return {"kind": "scroll", "by": {"x": x, "y": y}, "duration_ms": dur}
+    return None
+
+
+def sanitize_video_beats(beats: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Coerce beats into valid B3OS OpenAPI Beat objects (additionalProperties: false)."""
+    sanitized: list[dict[str, Any]] = []
+    for idx, raw in enumerate(beats or [], start=1):
+        if not isinstance(raw, dict):
+            continue
+        title = " ".join(str(raw.get("title") or f"Beat {idx}").split())[:200] or f"Beat {idx}"
+        raw_steps = raw.get("do") if isinstance(raw.get("do"), list) else []
+        steps = [
+            clean_step
+            for item in raw_steps
+            if isinstance(item, dict)
+            and (clean_step := _sanitize_script_step(item)) is not None
+        ]
+        if not steps:
+            steps = [{"kind": "wait", "ms": 800}]
+        hold_raw = raw.get("hold_ms")
+        hold_ms = max(0, min(10000, int(hold_raw if hold_raw is not None else 1200)))
+        beat_obj: dict[str, Any] = {
+            "title": title,
+            "do": steps,
+            "hold_ms": hold_ms,
+        }
+        raw_say = raw.get("say")
+        if raw_say is not None:
+            say_text = " ".join(str(raw_say).split())[:2000]
+            if say_text:
+                beat_obj["say"] = say_text
+        sanitized.append(beat_obj)
+
+    if not sanitized:
+        sanitized = [
+            {
+                "title": "Hero & Value Prop",
+                "say": "Frame the hero headline and primary call to action.",
+                "do": [{"kind": "wait", "ms": 800}],
+                "hold_ms": 1400,
+            },
+            {
+                "title": "Core Capabilities",
+                "say": "Scroll through core product features and documentation.",
+                "do": [{"kind": "scroll", "by": {"x": 0, "y": 480}, "duration_ms": 600}],
+                "hold_ms": 1400,
+            },
+        ]
+    return sanitized
 
 
 class B3IQAPIError(Exception):
@@ -107,6 +198,8 @@ class B3IQClient:
             base_url=settings.b3iq_api_url,
             timeout=httpx.Timeout(settings.http_timeout_s, connect=10.0),
         )
+        # Bound concurrent Render screenshot requests across concurrent kits.
+        self._screenshot_sem = asyncio.Semaphore(2)
 
     async def aclose(self) -> None:
         if self._owns_client:
@@ -117,8 +210,8 @@ class B3IQClient:
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
-        key = self.settings.b3iq_api_key
-        if key and key != "in-sandbox":
+        key = (self.settings.b3iq_api_key or "").strip()
+        if key and not is_placeholder_api_key(key):
             headers["Authorization"] = f"Bearer {key}"
         elif for_infer:
             # Inside a B3IQ sandbox, the sandbox grant authenticates the request with zero secrets.
@@ -126,6 +219,13 @@ class B3IQClient:
         if extra:
             headers.update(extra)
         return headers
+
+    def _compute_retry_delay(self, resp: httpx.Response, attempt: int) -> float:
+        cap = min(MAX_RETRY_AFTER_S, max(0.0, self.settings.retry_max_delay_s))
+        retry_after = _parse_retry_after(resp.headers, max_delay_s=cap)
+        if retry_after is not None:
+            return retry_after
+        return min(cap, max(0.0, self.settings.retry_base_delay_s) * (2**attempt))
 
     async def _request_json(
         self,
@@ -138,33 +238,44 @@ class B3IQClient:
         timeout_s: float | None = None,
     ) -> tuple[dict[str, Any], float, httpx.Headers]:
         t0 = time.perf_counter()
-        try:
-            resp = await self._client.request(
-                method,
-                path,
-                json=json_body,
-                headers=self._headers(for_infer=for_infer),
-                timeout=timeout_s or self.settings.http_timeout_s,
-            )
-        except httpx.TimeoutException as exc:
-            raise B3IQAPIError(
-                stage=stage,
-                endpoint=path,
-                status_code=504,
-                code="upstream_timeout",
-                message=f"B3IQ request timed out calling {method} {path}",
-                detail=str(exc),
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise B3IQAPIError(
-                stage=stage,
-                endpoint=path,
-                status_code=502,
-                code="upstream_unreachable",
-                message=f"Could not reach B3IQ gateway at {self.settings.b3iq_api_url}{path}",
-                detail=str(exc),
-            ) from exc
+        max_retries = max(0, self.settings.retry_max_retries)
+        resp: httpx.Response | None = None
 
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await self._client.request(
+                    method,
+                    path,
+                    json=json_body,
+                    headers=self._headers(for_infer=for_infer),
+                    timeout=timeout_s or self.settings.http_timeout_s,
+                )
+            except httpx.TimeoutException as exc:
+                raise B3IQAPIError(
+                    stage=stage,
+                    endpoint=path,
+                    status_code=504,
+                    code="upstream_timeout",
+                    message=f"B3IQ request timed out calling {method} {path}",
+                    detail=str(exc),
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise B3IQAPIError(
+                    stage=stage,
+                    endpoint=path,
+                    status_code=502,
+                    code="upstream_unreachable",
+                    message=f"Could not reach B3IQ gateway at {self.settings.b3iq_api_url}{path}",
+                    detail=str(exc),
+                ) from exc
+
+            if resp.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                delay = self._compute_retry_delay(resp, attempt)
+                await asyncio.sleep(delay)
+                continue
+            break
+
+        assert resp is not None
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         if resp.status_code >= 400:
             code, detail = _parse_error_payload(resp)
@@ -265,30 +376,32 @@ class B3IQClient:
         }
         if style:
             body["style"] = style
-        payload, elapsed_ms, _ = await self._request_json(
-            "POST",
-            "/v1/render/screenshots",
-            stage="render_screenshots",
-            json_body=body,
-            timeout_s=90.0,
-        )
+        async with self._screenshot_sem:
+            payload, elapsed_ms, _ = await self._request_json(
+                "POST",
+                "/v1/render/screenshots",
+                stage="render_screenshots",
+                json_body=body,
+                timeout_s=90.0,
+            )
         return payload, elapsed_ms
 
     async def create_render_video(
         self,
         url: str,
         *,
-        goal: str,
+        beats: list[dict[str, Any]],
         formats: list[str] | None = None,
     ) -> tuple[dict[str, Any], float, int | None]:
-        clean_goal = " ".join(goal.split())[:500]
+        clean_beats = sanitize_video_beats(beats)
         payload, elapsed_ms, headers = await self._request_json(
             "POST",
             "/v1/render/videos",
             stage="render_video",
             json_body={
                 "source": {"url": url},
-                "goal": clean_goal,
+                "beats": clean_beats,
+                "voice": None,
                 "formats": formats or ["mp4", "gif", "poster"],
                 "output": {"width": 1280, "height": 720, "fps": 24},
                 "style": {
@@ -339,26 +452,34 @@ class B3IQClient:
         range_header: str | None = None,
     ) -> httpx.Response:
         headers: dict[str, str] = {}
-        key = self.settings.b3iq_api_key
-        if key and key != "in-sandbox":
+        key = (self.settings.b3iq_api_key or "").strip()
+        if key and not is_placeholder_api_key(key):
             headers["Authorization"] = f"Bearer {key}"
         if range_header:
             headers["Range"] = range_header
-        try:
-            resp = await self._client.get(
-                f"/v1/render/artifacts/{artifact_id}/content/{filename}",
-                headers=headers,
-                timeout=60.0,
-            )
-        except httpx.HTTPError as exc:
-            raise B3IQAPIError(
-                stage="artifact_proxy",
-                endpoint=f"/v1/render/artifacts/{artifact_id}/content/{filename}",
-                status_code=502,
-                code="upstream_unreachable",
-                message="Could not fetch Render artifact from B3IQ gateway",
-                detail=str(exc),
-            ) from exc
+        max_retries = max(0, self.settings.retry_max_retries)
+        resp: httpx.Response | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await self._client.get(
+                    f"/v1/render/artifacts/{artifact_id}/content/{filename}",
+                    headers=headers,
+                    timeout=60.0,
+                )
+            except httpx.HTTPError as exc:
+                raise B3IQAPIError(
+                    stage="artifact_proxy",
+                    endpoint=f"/v1/render/artifacts/{artifact_id}/content/{filename}",
+                    status_code=502,
+                    code="upstream_unreachable",
+                    message="Could not fetch Render artifact from B3IQ gateway",
+                    detail=str(exc),
+                ) from exc
+            if resp.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                await asyncio.sleep(self._compute_retry_delay(resp, attempt))
+                continue
+            break
+        assert resp is not None
         if resp.status_code >= 400:
             code, detail = _parse_error_payload(resp)
             raise B3IQAPIError(
@@ -456,6 +577,7 @@ class DemoB3IQClient(B3IQClient):
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings, http_client=None)
         self._video_polls: dict[str, int] = {}
+        self._video_beats: dict[str, list[dict[str, Any]]] = {}
 
     async def aclose(self) -> None:
         return None
@@ -488,7 +610,7 @@ class DemoB3IQClient(B3IQClient):
 
     async def vision_scrape(self, url: str) -> tuple[dict[str, Any], float]:
         host = (urlparse(url).netloc or "product.dev").removeprefix("www.")
-        name = host.split(".")[0].replace("-", " ").title()
+        name = format_brand_stem(host.split(".")[0])
         md = (
             f"# {name} — Fast developer workflow tooling\n\n"
             f"{name} turns a single repository URL into an isolated preview environment and automated test run in 14 seconds.\n\n"
@@ -630,11 +752,13 @@ class DemoB3IQClient(B3IQClient):
         self,
         url: str,
         *,
-        goal: str,
+        beats: list[dict[str, Any]],
         formats: list[str] | None = None,
     ) -> tuple[dict[str, Any], float, int | None]:
         vid_id = f"vid_demo_{int(time.time() * 1000) % 1000000}"
+        clean_beats = sanitize_video_beats(beats)
         self._video_polls[vid_id] = 0
+        self._video_beats[vid_id] = clean_beats
         return (
             {
                 "id": vid_id,
@@ -642,7 +766,7 @@ class DemoB3IQClient(B3IQClient):
                 "status": "queued",
                 "queue_position": 1,
                 "source": {"url": url},
-                "goal": {"text": goal, "beats": []},
+                "beats": clean_beats,
             },
             9.4,
             1,
@@ -651,19 +775,16 @@ class DemoB3IQClient(B3IQClient):
     async def get_render_video(self, video_id: str) -> tuple[dict[str, Any], float]:
         step = self._video_polls.get(video_id, 0) + 1
         self._video_polls[video_id] = step
+        beats = self._video_beats.get(video_id) or sanitize_video_beats(None)
+        total_steps = max(2, len(beats))
         if step == 1:
             return (
                 {
                     "id": video_id,
                     "object": "video",
                     "status": "running",
-                    "progress": {"completed": 2, "total": 4, "unit": "steps"},
-                    "goal": {
-                        "beats": [
-                            {"title": "Hero & Value Prop", "say": "Frame the landing headline and primary action."},
-                            {"title": "Workflow Walkthrough", "say": "Scroll through key features and pricing clarity."},
-                        ]
-                    },
+                    "progress": {"completed": max(1, total_steps // 2), "total": total_steps, "unit": "beats"},
+                    "beats": beats,
                 },
                 7.2,
             )
@@ -672,19 +793,13 @@ class DemoB3IQClient(B3IQClient):
                 "id": video_id,
                 "object": "video",
                 "status": "succeeded",
-                "progress": {"completed": 4, "total": 4, "unit": "steps"},
-                "goal": {
-                    "beats": [
-                        {"title": "Hero & Value Prop", "say": "Frame the headline and verify above-the-fold CTA."},
-                        {"title": "Core Mechanism", "say": "Highlight architecture details and live workflow section."},
-                        {"title": "Pricing & Docs", "say": "Inspect pricing transparency and quickstart docs link."},
-                    ]
-                },
+                "progress": {"completed": total_steps, "total": total_steps, "unit": "beats"},
+                "beats": beats,
                 "result": {
                     "duration_ms": 9400,
                     "width": 1280,
                     "height": 720,
-                    "fps": 30,
+                    "fps": 24,
                     "artifacts": [
                         {
                             "id": "art_demo_poster",
@@ -693,8 +808,11 @@ class DemoB3IQClient(B3IQClient):
                             "content_type": "image/svg+xml",
                             "width": 1280,
                             "height": 720,
+                            "duration_ms": None,
                             "bytes": 1024,
                             "url": self._svg_data_uri("VIDEO POSTER", video_id, 1280, 720),
+                            "url_expires_at": None,
+                            "expires_at": None,
                         }
                     ],
                     "warnings": ["demo_mode: Live MP4/GIF recording requires a B3IQ Render gateway."],

@@ -140,16 +140,23 @@ def render_kit_markdown(record: dict[str, Any]) -> str:
         lines.append(f"- **Demo Video Goal**: {video.get('goal')}")
     if video.get("status"):
         lines.append(f"- **Video Render Status**: {video.get('status')}")
-    if video.get("direct_mp4_url") or video.get("mp4_url"):
-        lines.append(f"- **MP4 Video**: {video.get('direct_mp4_url') or video.get('mp4_url')}")
-    if video.get("direct_gif_url") or video.get("gif_url"):
-        lines.append(f"- **GIF Preview**: {video.get('direct_gif_url') or video.get('gif_url')}")
+    mp4_link = video.get("proxy_mp4_url") or video.get("mp4_url") or video.get("direct_mp4_url")
+    if mp4_link:
+        lines.append(f"- **MP4 Video**: {mp4_link}")
+    gif_link = video.get("proxy_gif_url") or video.get("gif_url") or video.get("direct_gif_url")
+    if gif_link:
+        lines.append(f"- **GIF Preview**: {gif_link}")
+    poster_link = video.get("proxy_poster_url") or video.get("poster_url") or video.get("direct_poster_url")
+    if poster_link:
+        lines.append(f"- **Video Poster**: {poster_link}")
     desktop = media.get("desktop_screenshot") or {}
     mobile = media.get("mobile_screenshot") or {}
-    if desktop.get("direct_url") or desktop.get("url"):
-        lines.append(f"- **Desktop Screenshot (1440×900)**: {desktop.get('direct_url') or desktop.get('url')}")
-    if mobile.get("direct_url") or mobile.get("url"):
-        lines.append(f"- **Mobile Screenshot (390×844)**: {mobile.get('direct_url') or mobile.get('url')}")
+    desktop_link = desktop.get("proxy_url") or desktop.get("url") or desktop.get("direct_url")
+    if desktop_link:
+        lines.append(f"- **Desktop Screenshot (1440×900)**: {desktop_link}")
+    mobile_link = mobile.get("proxy_url") or mobile.get("url") or mobile.get("direct_url")
+    if mobile_link:
+        lines.append(f"- **Mobile Screenshot (390×844)**: {mobile_link}")
     lines.append("")
 
     lines.extend(["---", "", "## Launch Checklist", ""])

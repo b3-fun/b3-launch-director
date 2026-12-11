@@ -87,18 +87,24 @@ def create_app(
     # ── Health & Static UI ───────────────────────────────────────────────────
 
     @app.get("/healthz")
-    async def healthz(request: Request) -> dict[str, Any]:
+    async def healthz(request: Request) -> JSONResponse:
         store = _store(request)
         s = _settings(request)
-        db_ok = store.ping()
-        return {
-            "ok": bool(db_ok),
-            "app": s.app_name,
-            "version": __version__,
-            "db": "ok" if db_ok else "error",
-            "model": s.b3iq_model,
-            "demo_mode": s.demo_mode,
-        }
+        try:
+            db_ok = bool(store.ping())
+        except Exception:
+            db_ok = False
+        return JSONResponse(
+            status_code=200 if db_ok else 503,
+            content={
+                "ok": db_ok,
+                "app": s.app_name,
+                "version": __version__,
+                "db": "ok" if db_ok else "error",
+                "model": s.b3iq_model,
+                "demo_mode": s.demo_mode,
+            },
+        )
 
     def _static_file(filename: str, media_type: str) -> FileResponse:
         path = STATIC_DIR / filename
@@ -137,6 +143,10 @@ def create_app(
     @app.get("/favicon.svg")
     async def favicon_svg() -> FileResponse:
         return _static_file("favicon.svg", "image/svg+xml")
+
+    @app.get("/favicon.ico")
+    async def favicon_ico() -> Response:
+        return Response(status_code=204, headers={"Cache-Control": "private, no-cache"})
 
     # ── Launch Kit CRUD & Live SSE Stream ────────────────────────────────────
 
@@ -179,7 +189,12 @@ def create_app(
 
     @app.delete("/api/kits/{kit_id}")
     async def delete_kit(kit_id: str, request: Request) -> dict[str, Any]:
-        deleted = _store(request).delete_kit(kit_id)
+        store = _store(request)
+        director = _director(request)
+        if not store.get_kit(kit_id):
+            raise HTTPException(status_code=404, detail=f"Launch kit '{kit_id}' not found")
+        await director.cancel_run(kit_id)
+        deleted = store.delete_kit(kit_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Launch kit '{kit_id}' not found")
         return {"ok": True, "deleted_id": kit_id}
@@ -246,7 +261,7 @@ def create_app(
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
                         latest = store.get_kit(kit_id)
-                        if latest and latest["status"] in {"completed", "failed"}:
+                        if not latest or latest["status"] in {"completed", "failed"}:
                             return
                         continue
 
@@ -328,14 +343,14 @@ def create_app(
             raise HTTPException(status_code=400, detail="Invalid artifact identifier or filename")
         range_header = request.headers.get("range")
         api_client = _client(request)
-        if not range_header:
-            refreshed_url = await api_client.get_render_artifact_url(artifact_id)
-            if refreshed_url:
-                return RedirectResponse(
-                    url=refreshed_url,
-                    status_code=307,
-                    headers={"Cache-Control": "private, no-cache"},
-                )
+        # Always redirect via a fresh signed URL (including on Range requests so <video> seeking works natively).
+        refreshed_url = await api_client.get_render_artifact_url(artifact_id)
+        if refreshed_url:
+            return RedirectResponse(
+                url=refreshed_url,
+                status_code=307,
+                headers={"Cache-Control": "private, no-cache"},
+            )
         try:
             upstream = await api_client.fetch_render_artifact(
                 artifact_id,
@@ -343,14 +358,6 @@ def create_app(
                 range_header=range_header,
             )
         except B3IQAPIError as exc:
-            if exc.status_code in (401, 403):
-                refreshed_url = await api_client.get_render_artifact_url(artifact_id)
-                if refreshed_url:
-                    return RedirectResponse(
-                        url=refreshed_url,
-                        status_code=307,
-                        headers={"Cache-Control": "private, no-cache"},
-                    )
             status = exc.status_code if exc.status_code and 400 <= exc.status_code < 600 else 502
             return JSONResponse(status_code=status, content={"error": exc.to_dict()})
 
