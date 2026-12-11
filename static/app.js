@@ -1,4 +1,4 @@
-/* B3IQ Launch Director — B3IQ v3 Studio Workbench Client */
+/* B3IQ Launch Director — B3IQ v4 Studio Workbench Client */
 (() => {
   "use strict";
 
@@ -9,6 +9,7 @@
     eventSource: null,
     pollTimer: null,
     filterQuery: "",
+    health: { ok: true, demo_mode: false },
     stageStates: {
       scrape: "idle",
       hn_recon: "idle",
@@ -28,12 +29,15 @@
   const historySearch = $("history-search");
   const historyList = $("history-list");
   const historyCount = $("history-count");
-  const healthPill = $("health-pill");
 
   const activeTitle = $("active-title");
   const activeLead = $("active-lead");
-  const activeStatus = $("active-status");
+  const headerStatus = $("header-status");
+  const headerStatusLabel = $("header-status-label");
+  const exportMenu = $("export-menu");
   const exportMdBtn = $("export-md-btn");
+  const copyBundleBtn = $("copy-bundle-btn");
+  const copyBundleLabel = $("copy-bundle-label");
   const exportZipBtn = $("export-zip-btn");
   const toggleTraceBtn = $("toggle-trace-btn");
   const traceCount = $("trace-count");
@@ -80,6 +84,7 @@
   const showhnTitleText = $("showhn-title-text");
   const briefAngle = $("brief-angle");
   const xpostPreviewBlock = $("xpost-preview-block");
+  const xpostPreviewLabel = $("xpost-preview-label");
   const xpostPreviewMeter = $("xpost-preview-meter");
   const xpostPreviewText = $("xpost-preview-text");
   const jumpXthreadBtn = $("jump-xthread-btn");
@@ -95,11 +100,11 @@
   const phCommentText = $("ph-comment-text");
   const changelogText = $("changelog-text");
   const linkedinText = $("linkedin-text");
-  const briefSummary = $("brief-summary");
 
-  const matrixSection = $("matrix-section");
-  const hnContextPill = $("hn-context-pill");
-  const matrixTbody = $("matrix-tbody");
+  const briefSummary = $("brief-summary");
+  const hnContextMeta = $("hn-context-meta");
+  const positioningList = $("positioning-list");
+  const positioningEmpty = $("positioning-empty");
   const hnRawDetails = $("hn-raw-details");
   const hnRawCount = $("hn-raw-count");
   const hnRawList = $("hn-raw-list");
@@ -108,15 +113,13 @@
   const checklistItems = $("checklist-items");
   const auditDl = $("audit-dl");
 
-  // ── SVG Icon Snippets (12px for status pills, 13px for buttons) ───────────
-  const ICON_CIRCLE_CHECK =
-    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
-  const ICON_ALERT_CIRCLE =
-    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  // ── SVG Icon Snippets ─────────────────────────────────────────────────────
   const ICON_DOWNLOAD =
     '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>';
   const ICON_COPY =
     '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+  const ICON_CHEVRON =
+    '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 9.5 3.5-3.5 3.5 3.5"/></svg>';
 
   // ── Theme Toggle (B3IQ Light Zinc default + Dark Zinc toggle) ─────────────
   const colorMeta = document.querySelector('meta[name="color-scheme"]');
@@ -129,26 +132,42 @@
 
   applyTheme(document.documentElement.dataset.theme || "light");
 
-  function applyThemeToggle() {
+  themeToggle.addEventListener("click", () => {
     const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     const target = current === "dark" ? "light" : "dark";
     applyTheme(target);
     try {
       localStorage.setItem("color-scheme", target);
     } catch {}
-  }
+  });
 
-  themeToggle.addEventListener("click", applyThemeToggle);
   window.addEventListener("storage", (event) => {
     if (event.key === "color-scheme" && (event.newValue === "light" || event.newValue === "dark")) {
       applyTheme(event.newValue);
     }
   });
 
-  // ── Accessible Tabs with Arrow Keys + Find-in-Page (`beforematch`) ────────
+  // ── Inline Header Status Helper ───────────────────────────────────────────
+  function setHeaderStatus(tone, label) {
+    headerStatus.dataset.tone = tone;
+    headerStatusLabel.textContent = label;
+  }
+
+  // ── Native <details class="b3-menu"> Outside-Click & Esc Dismiss ──────────
+  function closeAllMenus(except = null) {
+    for (const menu of document.querySelectorAll("details.b3-menu[open]")) {
+      if (menu !== except) menu.removeAttribute("open");
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    const insideMenu = event.target.closest("details.b3-menu");
+    closeAllMenus(insideMenu);
+  });
+
+  // ── Accessible Tabs with Arrow Keys (Launch Copy & Media Reel) ────────────
   const tabsRoot = $("copy-tabs");
   const tabButtons = Array.from(tabsRoot.querySelectorAll('[role="tab"]'));
-  const tabPanels = Array.from(tabsRoot.querySelectorAll('[role="tabpanel"]'));
 
   function selectTab(targetTab, { focus = false } = {}) {
     for (const tab of tabButtons) {
@@ -157,11 +176,7 @@
       tab.tabIndex = selected ? 0 : -1;
       const panel = $(tab.dataset.panel);
       if (panel) {
-        if (selected) {
-          panel.removeAttribute("hidden");
-        } else {
-          panel.setAttribute("hidden", "until-found");
-        }
+        panel.hidden = !selected;
       }
     }
     if (focus) {
@@ -185,13 +200,6 @@
     });
   }
 
-  for (const panel of tabPanels) {
-    panel.addEventListener("beforematch", () => {
-      const owner = tabButtons.find((t) => t.dataset.panel === panel.id);
-      if (owner) selectTab(owner);
-    });
-  }
-
   jumpXthreadBtn.addEventListener("click", () => {
     selectTab($("tab-xthread"), { focus: false });
   });
@@ -212,6 +220,15 @@
     } finally {
       area.remove();
       prevFocus?.focus?.({ preventScroll: true });
+    }
+  }
+
+  async function writeClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return legacyCopy(text);
     }
   }
 
@@ -245,12 +262,8 @@
       ? target.value
       : (target.textContent || "").trim();
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      reportCopy(button, true);
-    } catch {
-      reportCopy(button, legacyCopy(text));
-    }
+    const ok = await writeClipboard(text);
+    reportCopy(button, ok);
   }
 
   document.addEventListener(
@@ -272,6 +285,52 @@
       if (target) runCopy(btn, target);
     });
   }
+
+  // Copy full launch bundle from Export menu
+  function buildBundleText(kit) {
+    const b = kit?.kit || {};
+    const lines = [
+      `# ${kit.product_name || formatHost(kit.url)} Launch Kit`,
+      kit.final_url || kit.url || "",
+      "",
+    ];
+    if (b.show_hn?.title) {
+      lines.push("## Show HN", b.show_hn.title, "", b.show_hn.body || "", "");
+    }
+    if (b.positioning_angle) {
+      lines.push("## Pitch", b.positioning_angle, "");
+    }
+    if (Array.isArray(b.x_thread) && b.x_thread.length) {
+      lines.push("## X Thread", ...b.x_thread.map((p) => `${p.index}/ ${p.text}`), "");
+    }
+    if (b.social_blurbs?.product_hunt_tagline) {
+      lines.push(
+        "## Product Hunt",
+        b.social_blurbs.product_hunt_tagline,
+        "",
+        b.social_blurbs.product_hunt_maker_comment || "",
+        ""
+      );
+    }
+    if (b.social_blurbs?.linkedin_post) {
+      lines.push("## LinkedIn", b.social_blurbs.linkedin_post, "");
+    }
+    return lines.join("\n").trim();
+  }
+
+  copyBundleBtn.addEventListener("click", async () => {
+    if (!state.activeKit) return;
+    const ok = await writeClipboard(buildBundleText(state.activeKit));
+    copyBundleLabel.textContent = ok ? "Copied bundle" : "Copy failed";
+    setTimeout(() => {
+      copyBundleLabel.textContent = "Copy bundle";
+      exportMenu.removeAttribute("open");
+    }, 850);
+  });
+
+  exportMdBtn.addEventListener("click", () => {
+    exportMenu.removeAttribute("open");
+  });
 
   // ── Utilities ─────────────────────────────────────────────────────────────
   function escapeHtml(value) {
@@ -326,24 +385,26 @@
   sidebarBackdrop.addEventListener("click", closeSidebarMobile);
 
   // ── Health & History Sidebar ──────────────────────────────────────────────
+  function applyHealthToHeaderIfIdle() {
+    if (state.activeKit) return;
+    if (!state.health.ok) {
+      setHeaderStatus("error", "Offline");
+    } else if (state.health.demo_mode) {
+      setHeaderStatus("warning", "Demo");
+    } else {
+      setHeaderStatus("live", "Live");
+    }
+  }
+
   async function loadHealth() {
     try {
       const res = await fetch("./healthz");
       const data = await res.json();
-      if (!data.ok) {
-        healthPill.dataset.tone = "error";
-        healthPill.innerHTML = `${ICON_ALERT_CIRCLE}Offline`;
-      } else if (data.demo_mode) {
-        healthPill.dataset.tone = "warning";
-        healthPill.textContent = "Demo";
-      } else {
-        healthPill.dataset.tone = "success";
-        healthPill.innerHTML = '<span class="b3-live-dot" aria-hidden="true"></span>Live';
-      }
+      state.health = { ok: Boolean(data.ok), demo_mode: Boolean(data.demo_mode) };
     } catch {
-      healthPill.dataset.tone = "error";
-      healthPill.innerHTML = `${ICON_ALERT_CIRCLE}Offline`;
+      state.health = { ok: false, demo_mode: false };
     }
+    applyHealthToHeaderIfIdle();
   }
 
   async function loadHistory() {
@@ -374,11 +435,11 @@
         const rel = formatRelTime(item.created_at);
         let rightBadge = "";
         if (item.status === "completed" && item.hygiene_score != null) {
-          rightBadge = `<span class="b3-pill history-score tabular-nums" data-tone="quiet" title="Copy hygiene score">${escapeHtml(item.hygiene_score)}</span>`;
+          rightBadge = `<span class="history-score" title="Hygiene score">${escapeHtml(item.hygiene_score)}</span>`;
         } else if (item.status === "running" || item.status === "queued") {
           rightBadge = '<span class="b3-pill history-score" data-tone="brand">Running</span>';
         } else if (item.status === "failed") {
-          rightBadge = `<span class="b3-pill history-score" data-tone="error">${ICON_ALERT_CIRCLE}Failed</span>`;
+          rightBadge = '<span class="b3-pill history-score" data-tone="error">Failed</span>';
         }
         return `
           <div class="history-item${isActive ? " active" : ""}" data-id="${escapeHtml(item.id)}">
@@ -437,13 +498,14 @@
   // ── Launcher Form & Presets ───────────────────────────────────────────────
   function showNewKitLauncher() {
     stopStream();
+    closeAllMenus();
     launcherSection.hidden = false;
     collapseLauncherBtn.hidden = !state.activeKit;
     if (!state.activeKit) {
       activeTitle.textContent = "New launch kit";
       activeLead.textContent = "Turn any product URL or repository into a demo reel, Show HN draft, and launch kit.";
-      activeStatus.hidden = true;
-      exportMdBtn.hidden = true;
+      applyHealthToHeaderIfIdle();
+      exportMenu.hidden = true;
       exportZipBtn.hidden = true;
       toggleTraceBtn.hidden = true;
       traceDrawer.hidden = true;
@@ -669,6 +731,7 @@
       const kit = await res.json();
       state.activeKit = kit;
       launcherSection.hidden = true;
+      closeAllMenus();
       renderHistory();
       renderKitWorkspace(kit, { keepTimeline });
       if (kit.status === "queued" || kit.status === "running") {
@@ -752,36 +815,29 @@
 
     activeTitle.textContent = productName;
 
-    // Status pill with 12px SVG icon for static states (NO dot for completed!)
-    activeStatus.hidden = false;
+    // Unboxed inline live status in topbar right
     if (kit.status === "completed") {
-      activeStatus.dataset.tone = "success";
-      activeStatus.innerHTML = `${ICON_CIRCLE_CHECK}Ready`;
+      setHeaderStatus("live", "Ready");
     } else if (kit.status === "failed") {
-      activeStatus.dataset.tone = "error";
-      activeStatus.innerHTML = `${ICON_ALERT_CIRCLE}Failed`;
+      setHeaderStatus("error", "Failed");
     } else {
-      activeStatus.dataset.tone = "brand";
-      activeStatus.textContent = kit.status === "queued" ? "Queued" : "Running";
+      setHeaderStatus("warning", kit.status === "queued" ? "Queued" : "Running");
     }
 
-    // Clean single-line sText lead (zero raw kit_d34e... IDs!)
+    // Concise 1-line subtitle: hono.dev · 17.5s (no duplicate Hygiene score)
     const leadParts = [];
     if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
       leadParts.push(`<a href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(host)}</a>`);
     } else if (host) {
       leadParts.push(escapeHtml(host));
     }
-    if (hygiene.score != null) {
-      leadParts.push(`Hygiene ${escapeHtml(hygiene.score)}/100`);
-    }
     if (kit.duration_ms != null) {
-      leadParts.push(`Generated in ${escapeHtml(formatDuration(kit.duration_ms))}`);
+      leadParts.push(escapeHtml(formatDuration(kit.duration_ms)));
     }
     activeLead.innerHTML = leadParts.join(" · ") || "Preparing launch kit…";
 
     const isDone = kit.status === "completed" && Boolean(kit.kit);
-    exportMdBtn.hidden = !isDone;
+    exportMenu.hidden = !isDone;
     exportZipBtn.hidden = !isDone;
     if (isDone) {
       exportMdBtn.href = `./api/kits/${encodeURIComponent(kit.id)}/export.md`;
@@ -814,21 +870,20 @@
     const maxXChars = Math.max(0, ...xPosts.map((p) => (p.text || "").length));
     const clicheHits = hygiene.cliche_hits || [];
 
-    // Compute captured media assets cleanly (never show dead HN THREADS: 0 or CHECKLIST: 0/8!)
     const media = kit.media || {};
     const hasVideo = Boolean(media.video?.mp4_url || media.video?.poster_url);
     const pngCount = (media.desktop_screenshot?.url ? 1 : 0) + (media.mobile_screenshot?.url ? 1 : 0);
-    const totalAssets = (hasVideo ? 1 : 0) + pngCount + 1; // +1 for always-available OG SVG
+    const totalAssets = (hasVideo ? 1 : 0) + pngCount + 1;
     const assetParts = [];
     if (hasVideo) assetParts.push("Video");
     if (pngCount > 0) assetParts.push(`${pngCount} PNG`);
-    assetParts.push("OG card");
+    assetParts.push("OG");
 
     kpiHygiene.textContent = hygiene.score != null ? `${hygiene.score}/100` : "—";
-    kpiHygieneSub.textContent = clicheHits.length === 0 ? "0 clichés detected" : `${clicheHits.length} clichés flagged`;
+    kpiHygieneSub.textContent = clicheHits.length === 0 ? "0 clichés" : `${clicheHits.length} flagged`;
 
     kpiShowhn.textContent = `${showHnLen} / 80`;
-    kpiShowhnSub.textContent = showHnLen <= 80 ? "Within 80-char HN limit" : "Exceeds 80-char limit";
+    kpiShowhnSub.textContent = showHnLen <= 80 ? "Within 80-char limit" : "Over 80-char limit";
 
     kpiXposts.textContent = `${xPosts.length} posts`;
     kpiXpostsSub.textContent = `Max ${maxXChars} / 280 chars`;
@@ -848,13 +903,15 @@
     renderCopyStudio(kit);
   }
 
-  // ── Media Reel Renderer (single crisp un-nested frame) ────────────────────
+  // ── Media Reel Renderer (single crisp .b3-media-frame, compact footer) ────
   function renderReel() {
     const kit = state.activeKit;
     if (!kit) return;
 
     for (const btn of reelSwitcher.querySelectorAll("button[data-reel]")) {
-      btn.setAttribute("aria-pressed", String(btn.dataset.reel === state.activeReel));
+      const active = btn.dataset.reel === state.activeReel;
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
     }
 
     const media = kit.media || {};
@@ -867,9 +924,11 @@
       if (video.mp4_url) {
         const posterAttr = video.poster_url ? ` poster="${escapeHtml(video.poster_url)}"` : "";
         reelStage.innerHTML = `
-          <video id="reel-video-el" controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(video.mp4_url)}">
-            Your browser does not support inline MP4 playback.
-          </video>
+          <div class="b3-media-frame reel-media-frame is-video">
+            <video id="reel-video-el" controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(video.mp4_url)}">
+              Your browser does not support inline MP4 playback.
+            </video>
+          </div>
         `;
         const vidEl = document.getElementById("reel-video-el");
         if (vidEl && video.proxy_mp4_url && video.proxy_mp4_url !== video.mp4_url) {
@@ -880,7 +939,7 @@
           });
         }
       } else if (video.poster_url) {
-        reelStage.innerHTML = `<img src="${escapeHtml(video.poster_url)}" alt="Demo video poster frame">`;
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img src="${escapeHtml(video.poster_url)}" alt="Demo video poster frame"></div>`;
       } else {
         const reason =
           video.status === "skipped"
@@ -893,9 +952,31 @@
       if (video.width && video.height) metaParts.push(`${video.width}×${video.height}`);
       if (video.fps) metaParts.push(`${video.fps} fps`);
       if (video.duration_ms) metaParts.push(formatDuration(video.duration_ms));
-      const metaText = metaParts.join(" · ") || "Recorded walkthrough";
+      const metaText = metaParts.join(" · ") || "Walkthrough video";
 
       const actionLinks = [];
+      const beats = Array.isArray(video.beats) ? video.beats : [];
+      if (beats.length > 0) {
+        const beatsItems = beats
+          .map(
+            (b, i) => `
+              <div class="beat-row">
+                <strong>Beat ${i + 1}${b.title ? ` · ${escapeHtml(b.title)}` : ""}</strong>
+                <span>${escapeHtml(b.say || "")}</span>
+              </div>
+            `
+          )
+          .join("");
+        actionLinks.push(`
+          <details class="b3-menu beats-menu">
+            <summary class="b3-btn b3-btn-ghost" data-size="xs">
+              <span>Beats</span>
+              ${ICON_CHEVRON}
+            </summary>
+            <div class="b3-menu-panel">${beatsItems}</div>
+          </details>
+        `);
+      }
       if (video.mp4_url) {
         actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.mp4_url)}" download>${ICON_DOWNLOAD}<span>MP4</span></a>`);
       }
@@ -903,31 +984,16 @@
         actionLinks.push(`<a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(video.gif_url)}" download>${ICON_DOWNLOAD}<span>GIF</span></a>`);
       }
 
-      const beats = Array.isArray(video.beats) ? video.beats : [];
-      const beatsHtml = beats.length
-        ? `<div class="beats-strip">${beats
-            .map(
-              (b, i) => `
-                <div class="beat-chip">
-                  <strong>Beat ${i + 1}${b.title ? ` · ${escapeHtml(b.title)}` : ""}</strong>
-                  <span>${escapeHtml(b.say || "")}</span>
-                </div>
-              `
-            )
-            .join("")}</div>`
-        : "";
-
       reelFooter.innerHTML = `
         <span class="b3-label tabular-nums">${escapeHtml(metaText)}</span>
         <div class="reel-actions">${actionLinks.join("")}</div>
-        ${beatsHtml}
       `;
       return;
     }
 
     if (state.activeReel === "desktop") {
       if (desktop.url) {
-        reelStage.innerHTML = `<img id="reel-desktop-img" src="${escapeHtml(desktop.url)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}">`;
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-desktop-img" src="${escapeHtml(desktop.url)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
         const imgEl = document.getElementById("reel-desktop-img");
         if (imgEl && desktop.proxy_url && desktop.proxy_url !== desktop.url) {
           imgEl.addEventListener("error", () => {
@@ -951,7 +1017,7 @@
 
     if (state.activeReel === "mobile") {
       if (mobile.url) {
-        reelStage.innerHTML = `<img id="reel-mobile-img" class="reel-contain" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}">`;
+        reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img id="reel-mobile-img" class="reel-contain" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}"></div>`;
         const imgEl = document.getElementById("reel-mobile-img");
         if (imgEl && mobile.proxy_url && mobile.proxy_url !== mobile.url) {
           imgEl.addEventListener("error", () => {
@@ -974,21 +1040,37 @@
     }
 
     // OG Card SVG
-    reelStage.innerHTML = `<img class="reel-contain" src="${escapeHtml(ogUrl)}" alt="Generated 1200x630 Open Graph preview card for ${escapeHtml(kit.product_name)}">`;
+    reelStage.innerHTML = `<div class="b3-media-frame reel-media-frame"><img class="reel-contain" src="${escapeHtml(ogUrl)}" alt="Generated 1200x630 Open Graph preview card for ${escapeHtml(kit.product_name)}"></div>`;
     reelFooter.innerHTML = `
-      <span class="b3-label tabular-nums">1200×630 SVG · Open Graph social preview</span>
+      <span class="b3-label tabular-nums">1200×630 SVG · Open Graph card</span>
       <div class="reel-actions">
         <a class="b3-btn b3-btn-raised" data-size="xs" href="${escapeHtml(ogUrl)}" download="og-card.svg">${ICON_DOWNLOAD}<span>SVG</span></a>
-        <a class="b3-btn b3-btn-quiet" data-size="xs" href="${escapeHtml(ogUrl)}" target="_blank" rel="noopener noreferrer">Open raw</a>
+        <a class="b3-btn b3-btn-quiet" data-size="xs" href="${escapeHtml(ogUrl)}" target="_blank" rel="noopener noreferrer">Open</a>
       </div>
     `;
   }
 
+  const reelButtons = Array.from(reelSwitcher.querySelectorAll("button[data-reel]"));
   reelSwitcher.addEventListener("click", (event) => {
     const btn = event.target.closest("button[data-reel]");
     if (!btn) return;
     state.activeReel = btn.dataset.reel;
     renderReel();
+  });
+  reelSwitcher.addEventListener("keydown", (event) => {
+    const btn = event.target.closest("button[data-reel]");
+    if (!btn) return;
+    const idx = reelButtons.indexOf(btn);
+    let nextIdx = idx;
+    if (event.key === "ArrowRight") nextIdx = (idx + 1) % reelButtons.length;
+    else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + reelButtons.length) % reelButtons.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = reelButtons.length - 1;
+    else return;
+    event.preventDefault();
+    state.activeReel = reelButtons[nextIdx].dataset.reel;
+    renderReel();
+    reelButtons[nextIdx].focus();
   });
 
   // ── Copy Studio Tabs Renderer ─────────────────────────────────────────────
@@ -998,7 +1080,7 @@
     const titleStr = showHn.title || "";
     showhnTitleText.textContent = titleStr;
     showhnTitleMeter.textContent = `${titleStr.length} / 80`;
-    showhnTitleMeter.dataset.tone = titleStr.length > 80 ? "error" : "success";
+    showhnTitleMeter.dataset.tone = titleStr.length > 80 ? "error" : "ok";
 
     briefAngle.textContent = bundle.positioning_angle || bundle.product_summary || "";
     briefSummary.textContent = bundle.product_summary || "";
@@ -1008,16 +1090,17 @@
       .map((tip) => `<li>${escapeHtml(tip)}</li>`)
       .join("");
 
-    // X Thread + Post 1 immediate preview in Show HN tab
+    // X Thread + Post 1 preview in Show HN tab
     const posts = bundle.x_thread || [];
     if (posts.length > 0) {
       const first = posts[0];
       const firstLen = (first.text || "").length;
       xpostPreviewBlock.hidden = false;
+      xpostPreviewLabel.textContent = `Post 1 of ${posts.length}`;
       xpostPreviewText.textContent = first.text || "";
       xpostPreviewMeter.textContent = `${firstLen} / 280`;
-      xpostPreviewMeter.dataset.tone = firstLen > 280 ? "error" : "quiet";
-      jumpXthreadBtn.textContent = `All ${posts.length} posts →`;
+      xpostPreviewMeter.dataset.tone = firstLen > 280 ? "error" : "ok";
+      jumpXthreadBtn.textContent = `All ${posts.length} →`;
     } else {
       xpostPreviewBlock.hidden = true;
     }
@@ -1031,57 +1114,67 @@
         return `
           <article class="thread-post">
             <div class="thread-post-head">
-              <span class="b3-label tabular-nums"><strong>Post ${escapeHtml(post.index)}</strong> of ${posts.length}</span>
-              <div class="copy-section__actions">
-                <span class="b3-pill tabular-nums" data-tone="${len > 280 ? "error" : "quiet"}">${len} / 280</span>
-                <span class="copy">
-                  <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="${pid}" aria-label="Copy X post ${escapeHtml(post.index)}">
-                    ${ICON_COPY}<span class="copy-label">Copy</span>
-                  </button>
-                  <span class="tip" role="status"></span>
-                </span>
+              <div class="copy-section__meta">
+                <span class="b3-label tabular-nums"><strong>Post ${escapeHtml(post.index)}</strong> of ${posts.length}</span>
+                <span class="char-meter tabular-nums" data-tone="${len > 280 ? "error" : "ok"}">${len} / 280</span>
               </div>
+              <span class="copy">
+                <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="${pid}" aria-label="Copy X post ${escapeHtml(post.index)}">
+                  ${ICON_COPY}<span class="copy-label">Copy</span>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
             </div>
             <p class="thread-post-body" id="${pid}">${escapeHtml(post.text)}</p>
-            ${post.media_hint ? `<span class="thread-media-hint">Media cue: ${escapeHtml(post.media_hint)}</span>` : ""}
+            ${post.media_hint ? `<span class="thread-media-hint">${escapeHtml(post.media_hint)}</span>` : ""}
           </article>
         `;
       })
       .join("");
 
-    // Product Hunt & LinkedIn
+    // Product Hunt, Changelog & LinkedIn
     const social = bundle.social_blurbs || {};
     const tagline = social.product_hunt_tagline || "";
     phTaglineText.textContent = tagline;
     phTaglineMeter.textContent = `${tagline.length} / 60`;
-    phTaglineMeter.dataset.tone = tagline.length > 60 ? "error" : "success";
+    phTaglineMeter.dataset.tone = tagline.length > 60 ? "error" : "ok";
     phCommentText.textContent = social.product_hunt_maker_comment || "";
     changelogText.textContent = social.changelog_blurb || "";
     linkedinText.textContent = social.linkedin_post || "";
 
-    // Competitor Matrix (below the fold)
+    // Positioning Tab (Competitor comparison + HN sources)
     const matrix = bundle.competitor_matrix || [];
     const rawStories = kit.hn?.stories || [];
-    matrixSection.hidden = matrix.length === 0 && rawStories.length === 0;
-    hnContextPill.textContent = rawStories.length > 0
+    hnContextMeta.textContent = rawStories.length > 0
       ? `${rawStories.length} HN ${rawStories.length === 1 ? "thread" : "threads"}`
       : "Market comparison";
 
-    matrixTbody.innerHTML = matrix
+    positioningList.hidden = matrix.length === 0;
+    positioningEmpty.hidden = matrix.length > 0;
+    positioningList.innerHTML = matrix
       .map((row) => {
         const sigText = escapeHtml(row.hn_signal || "");
-        const sigCell =
+        const sigEl =
           row.hn_url && /^https?:\/\//i.test(row.hn_url)
-            ? `<a href="${escapeHtml(row.hn_url)}" target="_blank" rel="noopener noreferrer">${sigText}</a>`
-            : sigText;
+            ? `<a class="pos-signal" href="${escapeHtml(row.hn_url)}" target="_blank" rel="noopener noreferrer">${sigText} ↗</a>`
+            : sigText
+            ? `<span class="pos-signal">${sigText}</span>`
+            : "";
         return `
-          <tr>
-            <th scope="row">${escapeHtml(row.competitor)}</th>
-            <td>${sigCell}</td>
-            <td>${escapeHtml(row.strength)}</td>
-            <td>${escapeHtml(row.gap_or_pain)}</td>
-            <td>${escapeHtml(row.our_edge)}</td>
-          </tr>
+          <li class="pos-row">
+            <div class="pos-row__head">
+              <span class="pos-competitor">${escapeHtml(row.competitor)}</span>
+              ${sigEl}
+            </div>
+            <dl class="pos-grid">
+              <dt>Strength</dt>
+              <dd>${escapeHtml(row.strength)}</dd>
+              <dt>Gap</dt>
+              <dd>${escapeHtml(row.gap_or_pain)}</dd>
+              <dt>Our edge</dt>
+              <dd class="pos-edge">${escapeHtml(row.our_edge)}</dd>
+            </dl>
+          </li>
         `;
       })
       .join("");
@@ -1103,14 +1196,14 @@
     renderChecklist(kit);
     const hygiene = kit.hygiene || {};
     const auditRows = [
-      ["Overall hygiene score", `${hygiene.score ?? "—"}/100`],
-      ["Show HN title (≤ 80 chars)", hygiene.show_hn_within_limit ? `Pass (${hygiene.show_hn_chars})` : `Check (${hygiene.show_hn_chars})`],
-      ["X thread bounds (≤ 280 chars)", hygiene.x_posts_within_limit ? `Pass (max ${hygiene.x_max_chars})` : `Check (max ${hygiene.x_max_chars})`],
-      ["PH tagline (≤ 60 chars)", hygiene.ph_tagline_within_limit ? `Pass (${hygiene.ph_tagline_chars})` : `Check (${hygiene.ph_tagline_chars})`],
+      ["Hygiene score", `${hygiene.score ?? "—"}/100`],
+      ["Show HN title (≤ 80)", hygiene.show_hn_within_limit ? `Pass (${hygiene.show_hn_chars})` : `Check (${hygiene.show_hn_chars})`],
+      ["X thread (≤ 280)", hygiene.x_posts_within_limit ? `Pass (max ${hygiene.x_max_chars})` : `Check (max ${hygiene.x_max_chars})`],
+      ["PH tagline (≤ 60)", hygiene.ph_tagline_within_limit ? `Pass (${hygiene.ph_tagline_chars})` : `Check (${hygiene.ph_tagline_chars})`],
       ["Cliché hits", (hygiene.cliche_hits || []).length === 0 ? "0 detected" : (hygiene.cliche_hits || []).join(", ")],
-      ["Grounded HN links", `${hygiene.grounded_hn_links ?? 0} of ${hygiene.hn_threads_analyzed ?? 0} threads`],
-      ["Demo video captured", hygiene.media_video_ready ? "Yes" : "No"],
-      ["Screenshots captured", hygiene.media_screenshots_ready ? "Yes" : "No"],
+      ["Grounded HN links", `${hygiene.grounded_hn_links ?? 0} / ${hygiene.hn_threads_analyzed ?? 0}`],
+      ["Demo video", hygiene.media_video_ready ? "Ready" : "Unavailable"],
+      ["Screenshots", hygiene.media_screenshots_ready ? "Ready" : "Unavailable"],
     ];
     auditDl.innerHTML = auditRows
       .map(([label, val]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(val)}</dd>`)
@@ -1170,6 +1263,7 @@
       renderHistory();
       showNewKitLauncher();
     } else if (event.key === "Escape") {
+      closeAllMenus();
       closeSidebarMobile();
       if (!traceDrawer.hidden) {
         traceDrawer.hidden = true;

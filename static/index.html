@@ -41,7 +41,7 @@
       </div>
 
       <div class="sidebar-actions">
-        <button type="button" class="b3-btn b3-btn-raised btn-block" id="new-kit-btn">
+        <button type="button" class="b3-btn b3-btn-raised btn-block" data-size="sm" id="new-kit-btn">
           <span class="btn-block__left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14"/>
@@ -52,7 +52,7 @@
         </button>
         <label class="search-field">
           <span class="sr-only">Filter saved kits</span>
-          <input type="search" id="history-search" class="b3-sunken sidebar-search" placeholder="Filter kits…" autocomplete="off">
+          <input type="search" id="history-search" class="b3-input b3-sunken sidebar-search" data-size="sm" placeholder="Filter kits…" autocomplete="off">
         </label>
       </div>
 
@@ -64,16 +64,12 @@
       <nav class="history-list" id="history-list" aria-label="Saved launch kits">
         <div class="history-empty">No launch kits saved yet.</div>
       </nav>
-
-      <div class="sidebar-foot">
-        <span id="health-pill" class="b3-pill" data-tone="quiet">Connecting</span>
-      </div>
     </aside>
 
     <!-- Main Studio Workspace -->
     <div class="workspace">
       <main class="main-scroll" id="main-scroll">
-        <!-- Proper B3IQ AppPageHeader -->
+        <!-- Unified B3IQ v4 Page Header (all right controls exact 32px / 8px radius) -->
         <header class="page-header">
           <div class="page-header__left">
             <button type="button" class="b3-btn b3-btn-raised mobile-only" data-icon data-size="sm" id="open-sidebar-btn" aria-label="Open history panel">
@@ -82,16 +78,50 @@
               </svg>
             </button>
             <div class="page-header__copy">
-              <div class="page-title-row">
-                <h1 class="b3-title" id="active-title">New launch kit</h1>
-                <span class="b3-pill" id="active-status" data-tone="quiet" hidden></span>
-              </div>
+              <h1 class="b3-title" id="active-title">New launch kit</h1>
               <p class="page-lead" id="active-lead">Turn any product URL or repository into a demo reel, Show HN draft, and launch kit.</p>
             </div>
           </div>
 
           <div class="page-header__actions">
-            <a class="b3-btn b3-btn-brand" id="export-zip-btn" href="#" download hidden>
+            <span class="b3-status-inline" id="header-status" data-tone="live" role="status">
+              <span class="b3-live-dot" aria-hidden="true"></span>
+              <span id="header-status-label">Live</span>
+            </span>
+            <span class="b3-vdiv" aria-hidden="true"></span>
+
+            <button type="button" class="b3-btn b3-btn-raised" data-size="sm" id="toggle-trace-btn" aria-expanded="false" hidden>
+              <span>Trace</span>
+              <span class="b3-count" id="trace-count">0</span>
+            </button>
+
+            <details class="b3-menu" id="export-menu" hidden>
+              <summary class="b3-btn b3-btn-raised" data-size="sm" aria-haspopup="menu">
+                <span>Export</span>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>
+                </svg>
+              </summary>
+              <div class="b3-menu-panel" role="menu">
+                <a class="b3-menu-item" id="export-md-btn" href="#" download role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
+                    <path d="M14 2v4a2 2 0 0 0 2 2h4"/>
+                    <path d="M10 9H8M16 13H8M16 17H8"/>
+                  </svg>
+                  <span>Export .md</span>
+                </a>
+                <button type="button" class="b3-menu-item" id="copy-bundle-btn" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+                  </svg>
+                  <span id="copy-bundle-label">Copy bundle</span>
+                </button>
+              </div>
+            </details>
+
+            <a class="b3-btn b3-btn-brand" data-size="sm" id="export-zip-btn" href="#" download hidden>
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="7 10 12 15 17 10"/>
@@ -99,22 +129,8 @@
               </svg>
               <span>Download ZIP</span>
             </a>
-            <a class="b3-btn b3-btn-raised" id="export-md-btn" href="#" download hidden>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
-                <path d="M14 2v4a2 2 0 0 0 2 2h4"/>
-                <path d="M10 9H8M16 13H8M16 17H8"/>
-              </svg>
-              <span>Export .md</span>
-            </a>
-            <button type="button" class="b3-btn b3-btn-raised" id="toggle-trace-btn" aria-expanded="false" hidden>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>
-              </svg>
-              <span>Trace</span>
-              <span class="trace-count-badge tabular-nums" id="trace-count">0</span>
-            </button>
-            <button type="button" class="b3-btn b3-btn-raised theme-toggle" data-icon id="theme-toggle" aria-label="Switch color theme" title="Toggle light and dark theme">
+
+            <button type="button" class="b3-btn b3-btn-raised theme-toggle" data-icon data-size="sm" id="theme-toggle" aria-label="Switch color theme" title="Toggle light and dark theme">
               <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="4"/>
                 <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -126,7 +142,7 @@
           </div>
         </header>
 
-        <!-- Launcher Form (OvCard box) -->
+        <!-- Launcher Form (OvCard box, 36px hero action bar rhythm) -->
         <section class="b3-card" data-kind="box" id="launcher-section" aria-labelledby="launcher-heading">
           <div class="b3-panel-head">
             <div>
@@ -144,7 +160,7 @@
                   id="input-url"
                   name="url"
                   type="url"
-                  class="b3-sunken form-input"
+                  class="b3-input b3-sunken form-input"
                   required
                   placeholder="https://hono.dev or https://github.com/org/repo"
                   autocomplete="url"
@@ -171,11 +187,11 @@
             <div class="form-grid-secondary">
               <div class="field">
                 <label for="input-name" class="b3-label">Product name <span class="opt">(optional)</span></label>
-                <input id="input-name" name="product_name" type="text" class="b3-sunken form-input" maxlength="120" placeholder="Auto-detected from page">
+                <input id="input-name" name="product_name" type="text" class="b3-input b3-sunken form-input" maxlength="120" placeholder="Auto-detected from page">
               </div>
               <div class="field">
                 <label for="input-audience" class="b3-label">Target audience <span class="opt">(optional)</span></label>
-                <input id="input-audience" name="audience" type="text" class="b3-sunken form-input" maxlength="240" placeholder="e.g. Backend engineers, SREs, indie makers">
+                <input id="input-audience" name="audience" type="text" class="b3-input b3-sunken form-input" maxlength="240" placeholder="e.g. Backend engineers, SREs, indie makers">
               </div>
               <div class="field field-span-2">
                 <label for="input-goal" class="b3-label">Demo video walkthrough goal <span class="opt">(optional)</span></label>
@@ -183,7 +199,7 @@
                   id="input-goal"
                   name="demo_goal"
                   type="text"
-                  class="b3-sunken form-input"
+                  class="b3-input b3-sunken form-input"
                   maxlength="480"
                   placeholder="Open pricing, compare plans, then jump to quickstart docs"
                 >
@@ -261,43 +277,43 @@
           </div>
         </section>
 
-        <!-- Studio Results Workspace -->
+        <!-- Studio Results Workspace (Single Complete 1280x800 Balanced Viewport) -->
         <div class="studio-results" id="studio-results" hidden>
-          <!-- Unified 4-Column Figure Strip (Manrope 600 28px — zero dead 0 / 0/8 metrics) -->
+          <!-- Unified 4-Column KPI Strip -->
           <section class="b3-strip kpi-strip" aria-label="Launch kit metrics">
             <article class="kpi-cell">
-              <span class="b3-label">Copy hygiene</span>
+              <span class="b3-label">Hygiene</span>
               <div class="b3-kpi" id="kpi-hygiene">—</div>
-              <div class="kpi-sub" id="kpi-hygiene-sub">Slop and length audit</div>
+              <div class="kpi-sub" id="kpi-hygiene-sub">0 clichés</div>
             </article>
             <article class="kpi-cell">
-              <span class="b3-label">Show HN title</span>
+              <span class="b3-label">Show HN</span>
               <div class="b3-kpi" id="kpi-showhn">—</div>
-              <div class="kpi-sub" id="kpi-showhn-sub">80-character title budget</div>
+              <div class="kpi-sub" id="kpi-showhn-sub">Within 80 chars</div>
             </article>
             <article class="kpi-cell">
               <span class="b3-label">X thread</span>
               <div class="b3-kpi" id="kpi-xposts">—</div>
-              <div class="kpi-sub" id="kpi-xposts-sub">Ready to publish</div>
+              <div class="kpi-sub" id="kpi-xposts-sub">Max 280 chars</div>
             </article>
             <article class="kpi-cell">
-              <span class="b3-label">Captured media</span>
+              <span class="b3-label">Media</span>
               <div class="b3-kpi" id="kpi-media">—</div>
-              <div class="kpi-sub" id="kpi-media-sub">Recorded demo and visuals</div>
+              <div class="kpi-sub" id="kpi-media-sub">Video · PNG · OG</div>
             </article>
           </section>
 
-          <!-- Above-the-Fold 2-Column Workbench: Media Reel (Left) + Launch Copy (Right) -->
+          <!-- Balanced Equal-Height 2-Column Workbench -->
           <div class="workbench-grid">
-            <!-- Left: Media Reel (OvCard box + single clean un-nested frame) -->
+            <!-- Left: Media Reel -->
             <section class="b3-card reel-card" data-kind="box" aria-label="Media reel">
               <div class="b3-panel-head reel-card__head">
                 <h2 class="b3-heading">Media reel</h2>
-                <div class="b3-seg" role="group" aria-label="Media asset selector" id="reel-switcher">
-                  <button type="button" data-reel="video" aria-pressed="true">Demo video</button>
-                  <button type="button" data-reel="desktop" aria-pressed="false">Desktop</button>
-                  <button type="button" data-reel="mobile" aria-pressed="false">Mobile</button>
-                  <button type="button" data-reel="og" aria-pressed="false">OG card</button>
+                <div class="b3-tabs" role="tablist" aria-label="Media asset selector" id="reel-switcher">
+                  <button type="button" role="tab" data-reel="video" aria-selected="true" tabindex="0">Video</button>
+                  <button type="button" role="tab" data-reel="desktop" aria-selected="false" tabindex="-1">Desktop</button>
+                  <button type="button" role="tab" data-reel="mobile" aria-selected="false" tabindex="-1">Mobile</button>
+                  <button type="button" role="tab" data-reel="og" aria-selected="false" tabindex="-1">OG</button>
                 </div>
               </div>
               <div class="reel-body">
@@ -306,7 +322,7 @@
               </div>
             </section>
 
-            <!-- Right: Launch Copy (OvCard box + tabs in head + immediate Show HN + Pitch + X Post 1) -->
+            <!-- Right: Launch Copy + Positioning + Checklist -->
             <section class="b3-card copy-card" data-kind="box" id="copy-tabs" aria-label="Launch copy studio">
               <div class="b3-panel-head copy-card__head">
                 <h2 class="b3-heading">Launch copy</h2>
@@ -314,203 +330,201 @@
                   <button type="button" role="tab" id="tab-showhn" aria-selected="true" tabindex="0" data-panel="panel-showhn">Show HN</button>
                   <button type="button" role="tab" id="tab-xthread" aria-selected="false" tabindex="-1" data-panel="panel-xthread">X thread</button>
                   <button type="button" role="tab" id="tab-ph" aria-selected="false" tabindex="-1" data-panel="panel-ph">Product Hunt</button>
-                  <button type="button" role="tab" id="tab-linkedin" aria-selected="false" tabindex="-1" data-panel="panel-linkedin">LinkedIn</button>
+                  <button type="button" role="tab" id="tab-positioning" aria-selected="false" tabindex="-1" data-panel="panel-positioning">Positioning</button>
                   <button type="button" role="tab" id="tab-checklist" aria-selected="false" tabindex="-1" data-panel="panel-checklist">Checklist</button>
                 </div>
               </div>
 
-              <!-- Tab 1: Show HN (shows Show HN Headline + Positioning Pitch + X Post 1 immediately!) -->
-              <div role="tabpanel" id="panel-showhn" aria-labelledby="tab-showhn" class="copy-panel">
-                <div class="copy-section">
-                  <div class="copy-section__head">
-                    <div class="copy-section__meta">
-                      <span class="b3-label">Show HN headline</span>
-                      <span class="b3-pill tabular-nums" data-tone="success" id="showhn-title-meter">0 / 80</span>
-                    </div>
-                    <span class="copy">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="showhn-title-text" aria-label="Copy Show HN title">
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                        <span class="copy-label">Copy</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
-                  </div>
-                  <div class="headline-box" id="showhn-title-text"></div>
-                </div>
-
-                <div class="copy-section">
-                  <span class="b3-label">Positioning pitch</span>
-                  <p class="pitch-text" id="brief-angle"></p>
-                </div>
-
-                <div class="copy-section" id="xpost-preview-block">
-                  <div class="copy-section__head">
-                    <div class="copy-section__meta">
-                      <span class="b3-label">X thread · Post 1</span>
-                      <span class="b3-pill tabular-nums" data-tone="quiet" id="xpost-preview-meter">0 / 280</span>
-                    </div>
-                    <div class="copy-section__actions">
-                      <button type="button" class="b3-btn b3-btn-ghost" data-size="xs" id="jump-xthread-btn">All posts →</button>
+              <!-- Tab 1: Show HN -->
+              <div role="tabpanel" id="panel-showhn" aria-labelledby="tab-showhn" class="copy-tabpanel">
+                <div class="copy-panel">
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <div class="copy-section__meta">
+                        <span class="b3-label">Headline</span>
+                        <span class="char-meter tabular-nums" id="showhn-title-meter">0 / 80</span>
+                      </div>
                       <span class="copy">
-                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="xpost-preview-text" aria-label="Copy first X post">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="showhn-title-text" aria-label="Copy Show HN headline">
                           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                           <span class="copy-label">Copy</span>
                         </button>
                         <span class="tip" role="status"></span>
                       </span>
                     </div>
+                    <div class="headline-box" id="showhn-title-text"></div>
                   </div>
-                  <p class="copy-surface prose-block" id="xpost-preview-text"></p>
-                </div>
 
-                <details class="maker-note-details">
-                  <summary class="maker-note-summary">
-                    <span>First comment (maker note) &amp; reply tips</span>
-                    <span class="copy" onclick="event.stopPropagation()">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="showhn-body-text" aria-label="Copy Show HN maker comment">
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                        <span class="copy-label">Copy comment</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
-                  </summary>
-                  <div class="maker-note-body">
-                    <pre class="copy-surface prose-block" id="showhn-body-text"></pre>
-                    <div class="tips-block">
-                      <span class="b3-label">Maker reply playbook</span>
-                      <ul class="tips-list" id="showhn-tips-list"></ul>
-                    </div>
+                  <div class="copy-section">
+                    <span class="b3-label">Pitch</span>
+                    <p class="pitch-text" id="brief-angle"></p>
                   </div>
-                </details>
+
+                  <div class="copy-section" id="xpost-preview-block">
+                    <div class="copy-section__head">
+                      <div class="copy-section__meta">
+                        <span class="b3-label" id="xpost-preview-label">Post 1 of 5</span>
+                        <span class="char-meter tabular-nums" id="xpost-preview-meter">0 / 280</span>
+                      </div>
+                      <div class="copy-section__actions">
+                        <button type="button" class="b3-btn b3-btn-ghost" data-size="xs" id="jump-xthread-btn">All posts →</button>
+                        <span class="copy">
+                          <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="xpost-preview-text" aria-label="Copy first X post">
+                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                            <span class="copy-label">Copy</span>
+                          </button>
+                          <span class="tip" role="status"></span>
+                        </span>
+                      </div>
+                    </div>
+                    <p class="copy-surface prose-block" id="xpost-preview-text"></p>
+                  </div>
+
+                  <details class="maker-note-details">
+                    <summary class="maker-note-summary">
+                      <span class="maker-note-label">
+                        <svg class="disclosure-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                        <span>Maker comment &amp; reply tips</span>
+                      </span>
+                      <span class="copy" onclick="event.stopPropagation()">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="showhn-body-text" aria-label="Copy Show HN maker comment">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                          <span class="copy-label">Copy</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </summary>
+                    <div class="maker-note-body">
+                      <pre class="copy-surface prose-block" id="showhn-body-text"></pre>
+                      <div class="tips-block">
+                        <span class="b3-label">Reply tips</span>
+                        <ul class="tips-list" id="showhn-tips-list"></ul>
+                      </div>
+                    </div>
+                  </details>
+                </div>
               </div>
 
               <!-- Tab 2: Full X Thread -->
-              <div role="tabpanel" id="panel-xthread" aria-labelledby="tab-xthread" class="copy-panel" hidden="until-found">
-                <div class="copy-section__head">
-                  <span class="b3-label tabular-nums" id="xthread-meta">0 posts · 280 char limit</span>
-                  <span class="copy">
-                    <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="xthread-full-source" aria-label="Copy full X thread">
-                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                      <span class="copy-label">Copy thread</span>
-                    </button>
-                    <span class="tip" role="status"></span>
-                  </span>
+              <div role="tabpanel" id="panel-xthread" aria-labelledby="tab-xthread" class="copy-tabpanel" hidden>
+                <div class="copy-panel">
+                  <div class="copy-section__head">
+                    <span class="b3-label tabular-nums" id="xthread-meta">0 posts · 280 char limit</span>
+                    <span class="copy">
+                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="xthread-full-source" aria-label="Copy full X thread">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                        <span class="copy-label">Copy thread</span>
+                      </button>
+                      <span class="tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre class="sr-only" id="xthread-full-source"></pre>
+                  <div class="thread-list" id="xthread-list"></div>
                 </div>
-                <pre class="sr-only" id="xthread-full-source"></pre>
-                <div class="thread-list" id="xthread-list"></div>
               </div>
 
-              <!-- Tab 3: Product Hunt -->
-              <div role="tabpanel" id="panel-ph" aria-labelledby="tab-ph" class="copy-panel" hidden="until-found">
-                <div class="copy-section">
-                  <div class="copy-section__head">
-                    <div class="copy-section__meta">
-                      <span class="b3-label">Product Hunt tagline</span>
-                      <span class="b3-pill tabular-nums" data-tone="success" id="ph-tagline-meter">0 / 60</span>
+              <!-- Tab 3: Product Hunt (includes LinkedIn & Changelog) -->
+              <div role="tabpanel" id="panel-ph" aria-labelledby="tab-ph" class="copy-tabpanel" hidden>
+                <div class="copy-panel">
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <div class="copy-section__meta">
+                        <span class="b3-label">Tagline</span>
+                        <span class="char-meter tabular-nums" id="ph-tagline-meter">0 / 60</span>
+                      </div>
+                      <span class="copy">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="ph-tagline-text" aria-label="Copy Product Hunt tagline">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                          <span class="copy-label">Copy</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
                     </div>
-                    <span class="copy">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="ph-tagline-text" aria-label="Copy Product Hunt tagline">
-                        <span class="copy-label">Copy</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
+                    <div class="headline-box" id="ph-tagline-text"></div>
                   </div>
-                  <div class="headline-box" id="ph-tagline-text"></div>
-                </div>
 
-                <div class="copy-section">
-                  <div class="copy-section__head">
-                    <span class="b3-label">Maker comment</span>
-                    <span class="copy">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="ph-comment-text" aria-label="Copy Product Hunt maker comment">
-                        <span class="copy-label">Copy</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <span class="b3-label">Maker comment</span>
+                      <span class="copy">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="ph-comment-text" aria-label="Copy Product Hunt maker comment">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                          <span class="copy-label">Copy</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="ph-comment-text"></pre>
                   </div>
-                  <pre class="copy-surface prose-block" id="ph-comment-text"></pre>
-                </div>
 
-                <div class="copy-section">
-                  <div class="copy-section__head">
-                    <span class="b3-label">Release changelog blurb</span>
-                    <span class="copy">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="changelog-text" aria-label="Copy changelog blurb">
-                        <span class="copy-label">Copy</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <span class="b3-label">Changelog blurb</span>
+                      <span class="copy">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="changelog-text" aria-label="Copy changelog blurb">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                          <span class="copy-label">Copy</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="changelog-text"></pre>
                   </div>
-                  <pre class="copy-surface prose-block" id="changelog-text"></pre>
+
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <span class="b3-label">LinkedIn post</span>
+                      <span class="copy">
+                        <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="linkedin-text" aria-label="Copy LinkedIn post">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                          <span class="copy-label">Copy</span>
+                        </button>
+                        <span class="tip" role="status"></span>
+                      </span>
+                    </div>
+                    <pre class="copy-surface prose-block" id="linkedin-text"></pre>
+                  </div>
                 </div>
               </div>
 
-              <!-- Tab 4: LinkedIn -->
-              <div role="tabpanel" id="panel-linkedin" aria-labelledby="tab-linkedin" class="copy-panel" hidden="until-found">
-                <div class="copy-section">
-                  <div class="copy-section__head">
-                    <span class="b3-label">LinkedIn launch post</span>
-                    <span class="copy">
-                      <button type="button" class="b3-btn b3-btn-raised copy-button" data-size="xs" command="--copy" commandfor="linkedin-text" aria-label="Copy LinkedIn post">
-                        <span class="copy-label">Copy</span>
-                      </button>
-                      <span class="tip" role="status"></span>
-                    </span>
+              <!-- Tab 4: Competitive Positioning (consolidated cleanly in-viewport) -->
+              <div role="tabpanel" id="panel-positioning" aria-labelledby="tab-positioning" class="copy-tabpanel" hidden>
+                <div class="copy-panel">
+                  <div class="copy-section">
+                    <div class="copy-section__head">
+                      <span class="b3-label">Competitive positioning</span>
+                      <span class="char-meter tabular-nums" id="hn-context-meta">Market comparison</span>
+                    </div>
+                    <p class="pitch-text" id="brief-summary"></p>
                   </div>
-                  <pre class="copy-surface prose-block" id="linkedin-text"></pre>
-                </div>
 
-                <div class="copy-section">
-                  <span class="b3-label">Product overview</span>
-                  <p class="copy-surface prose-block" id="brief-summary"></p>
+                  <ul class="b3-rows pos-list" id="positioning-list"></ul>
+                  <div class="b3-well pos-empty" id="positioning-empty" hidden>No competitor comparisons generated for this kit.</div>
+
+                  <details class="hn-raw-details" id="hn-raw-details">
+                    <summary>Source Hacker News threads (<span class="tabular-nums" id="hn-raw-count">0</span>)</summary>
+                    <ul class="hn-thread-list" id="hn-raw-list"></ul>
+                  </details>
                 </div>
               </div>
 
               <!-- Tab 5: Launch Checklist & Copy Audit -->
-              <div role="tabpanel" id="panel-checklist" aria-labelledby="tab-checklist" class="copy-panel" hidden="until-found">
-                <div class="copy-section__head">
-                  <span class="b3-label">Launch execution checklist</span>
-                  <span class="b3-label tabular-nums" id="checklist-progress-label">0 of 0 complete</span>
-                </div>
-                <ul class="checklist-items" id="checklist-items"></ul>
+              <div role="tabpanel" id="panel-checklist" aria-labelledby="tab-checklist" class="copy-tabpanel" hidden>
+                <div class="copy-panel">
+                  <div class="copy-section__head">
+                    <span class="b3-label">Launch checklist</span>
+                    <span class="b3-label tabular-nums" id="checklist-progress-label">0 of 0 complete</span>
+                  </div>
+                  <ul class="checklist-items" id="checklist-items"></ul>
 
-                <div class="audit-box">
-                  <span class="b3-label">Copy hygiene audit</span>
-                  <dl class="audit-dl" id="audit-dl"></dl>
+                  <div class="audit-box">
+                    <span class="b3-label">Hygiene audit</span>
+                    <dl class="audit-dl" id="audit-dl"></dl>
+                  </div>
                 </div>
               </div>
             </section>
           </div>
-
-          <!-- Below-the-Fold: Competitive Positioning Matrix (OvCard box) -->
-          <section class="b3-card matrix-card" data-kind="box" id="matrix-section" aria-label="Competitive positioning matrix">
-            <div class="b3-panel-head">
-              <h2 class="b3-heading">Competitive positioning</h2>
-              <span class="b3-pill tabular-nums" data-tone="quiet" id="hn-context-pill">Market comparison</span>
-            </div>
-            <div class="b3-card-body matrix-body">
-              <div tabindex="0" role="region" aria-labelledby="matrix-caption" class="table-wrapper">
-                <table class="b3-table matrix-table">
-                  <caption id="matrix-caption" class="sr-only">Competitive positioning matrix</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Competitor</th>
-                      <th scope="col">Signal</th>
-                      <th scope="col">Strength</th>
-                      <th scope="col">Gap</th>
-                      <th scope="col">Our edge</th>
-                    </tr>
-                  </thead>
-                  <tbody id="matrix-tbody"></tbody>
-                </table>
-              </div>
-
-              <details class="hn-raw-details" id="hn-raw-details">
-                <summary>Source Hacker News threads (<span id="hn-raw-count">0</span>)</summary>
-                <ul class="hn-thread-list" id="hn-raw-list"></ul>
-              </details>
-            </div>
-          </section>
         </div>
       </main>
     </div>
