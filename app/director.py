@@ -275,8 +275,8 @@ def _normalize_artifact(art: dict[str, Any]) -> dict[str, Any]:
     direct_url = str(art.get("url") or "")
     filename = _artifact_filename(kind, content_type)
     proxy_url = f"./api/artifacts/{art_id}/{filename}" if art_id else None
-    # Prefer data: URIs directly (demo SVG), otherwise use local proxy if artifact ID exists
-    display_url = direct_url if direct_url.startswith("data:") else (proxy_url or direct_url)
+    # Prefer the signed usercontent.b3os.org (or data:) URL directly; proxy_url acts as 24h refresh fallback.
+    display_url = direct_url if direct_url else proxy_url
     return {
         "id": art_id,
         "kind": kind,
@@ -1010,6 +1010,7 @@ class LaunchDirector:
                     )
                     return {
                         "id": res.get("id"),
+                        "artifact_id": primary.get("id"),
                         "status": res.get("status") or "succeeded",
                         "width": res.get("width") or width,
                         "height": res.get("height") or height,
@@ -1106,10 +1107,13 @@ class LaunchDirector:
                         "height": result.get("height"),
                         "fps": result.get("fps"),
                         "mp4_url": mp4_art.get("url"),
+                        "proxy_mp4_url": mp4_art.get("proxy_url"),
                         "direct_mp4_url": mp4_art.get("direct_url"),
                         "gif_url": gif_art.get("url"),
+                        "proxy_gif_url": gif_art.get("proxy_url"),
                         "direct_gif_url": gif_art.get("direct_url"),
                         "poster_url": poster_art.get("url") or final_vid.get("poster_url"),
+                        "proxy_poster_url": poster_art.get("proxy_url"),
                         "direct_poster_url": poster_art.get("direct_url"),
                         "beats": beats,
                         "artifacts": arts,
@@ -1163,7 +1167,7 @@ class LaunchDirector:
                 },
             )
 
-            # ── Stage 4: Launch Copy Synthesis via b3iq/default ──────────────────
+            # ── Stage 4: Launch Copy Synthesis via b3os/default ──────────────────
             self.store.update_kit(kit_id, stage="synthesize", progress_pct=80)
             self._emit(
                 kit_id,

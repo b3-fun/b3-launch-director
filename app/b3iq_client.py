@@ -249,17 +249,27 @@ class B3IQClient:
         width: int = 1440,
         height: int = 900,
         fmt: str = "png",
+        dpr: int = 1,
+        wait_until: str = "auto",
+        wait_for_ms: int = 300,
+        style: dict[str, str] | None = None,
     ) -> tuple[dict[str, Any], float]:
+        body: dict[str, Any] = {
+            "url": url,
+            "viewport": {"width": width, "height": height},
+            "dpr": dpr,
+            "format": fmt,
+            "wait_until": wait_until,
+            "wait_for_ms": wait_for_ms,
+            "overlays": "remove",
+        }
+        if style:
+            body["style"] = style
         payload, elapsed_ms, _ = await self._request_json(
             "POST",
             "/v1/render/screenshots",
             stage="render_screenshots",
-            json_body={
-                "url": url,
-                "viewport": {"width": width, "height": height},
-                "format": fmt,
-                "overlays": "remove",
-            },
+            json_body=body,
             timeout_s=90.0,
         )
         return payload, elapsed_ms
@@ -280,6 +290,13 @@ class B3IQClient:
                 "source": {"url": url},
                 "goal": clean_goal,
                 "formats": formats or ["mp4", "gif", "poster"],
+                "output": {"width": 1280, "height": 720, "fps": 24},
+                "style": {
+                    "background": "auto",
+                    "frame": "browser",
+                    "cursor": "arrow",
+                    "click_effect": "ripple",
+                },
             },
             timeout_s=90.0,
         )
@@ -299,6 +316,20 @@ class B3IQClient:
             timeout_s=30.0,
         )
         return payload, elapsed_ms
+
+    async def get_render_artifact_url(self, artifact_id: str) -> str | None:
+        """Fetch a fresh signed usercontent.b3os.org URL for a Render artifact."""
+        try:
+            payload, _, _ = await self._request_json(
+                "GET",
+                f"/v1/render/artifacts/{artifact_id}",
+                stage="artifact_proxy",
+                timeout_s=20.0,
+            )
+        except B3IQAPIError:
+            return None
+        url = str(payload.get("url") or "").strip()
+        return url if url.startswith(("https://", "http://")) else None
 
     async def fetch_render_artifact(
         self,
@@ -560,6 +591,10 @@ class DemoB3IQClient(B3IQClient):
         width: int = 1440,
         height: int = 900,
         fmt: str = "png",
+        dpr: int = 1,
+        wait_until: str = "auto",
+        wait_for_ms: int = 300,
+        style: dict[str, str] | None = None,
     ) -> tuple[dict[str, Any], float]:
         label = "MOBILE CAPTURE" if width <= 480 else "DESKTOP CAPTURE"
         art_id = f"art_demo_shot_{width}x{height}"
@@ -667,6 +702,9 @@ class DemoB3IQClient(B3IQClient):
             },
             8.6,
         )
+
+    async def get_render_artifact_url(self, artifact_id: str) -> str | None:
+        return None
 
     async def fetch_render_artifact(
         self,

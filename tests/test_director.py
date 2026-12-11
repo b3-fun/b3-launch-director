@@ -265,6 +265,9 @@ class MockB3IQGateway:
         # 3. B3IQ Render Screenshots
         if request.method == "POST" and path == "/v1/render/screenshots":
             assert body is not None
+            assert "dpr" in body
+            assert "device_scale_factor" not in body
+            assert body["wait_until"] == "auto"
             w = body["viewport"]["width"]
             h = body["viewport"]["height"]
             art_id = f"art_shot_{w}x{h}_0123456789abcd"
@@ -300,7 +303,10 @@ class MockB3IQGateway:
         if request.method == "POST" and path == "/v1/render/videos":
             assert body is not None
             assert body["source"]["url"].startswith("http")
+            assert "goal" in body and "beats" not in body
             assert set(body["formats"]) == {"mp4", "gif", "poster"}
+            assert body["output"] == {"width": 1280, "height": 720, "fps": 24}
+            assert body["style"]["click_effect"] == "ripple"
             return httpx.Response(
                 202,
                 headers={"Retry-After": "1"},
@@ -382,7 +388,20 @@ class MockB3IQGateway:
                 },
             )
 
-        # 5. B3IQ Render Artifact Content (with Range support)
+        # 5. B3IQ Render Artifact Metadata & Content (with Range support)
+        if request.method == "GET" and path.startswith("/v1/render/artifacts/") and "/content/" not in path:
+            art_id = path.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "id": art_id,
+                    "object": "artifact",
+                    "kind": "mp4" if "art_mp4_" in art_id else "image",
+                    "content_type": "video/mp4" if "art_mp4_" in art_id else "image/png",
+                    "url": f"https://usercontent.b3os.org/a/{art_id}/refreshed?m=n1&exp=9999999999&sig=mock",
+                },
+            )
+
         if request.method == "GET" and path.startswith("/v1/render/artifacts/"):
             if "art_mp4_" in path:
                 data, ct = self.mp4_bytes, "video/mp4"
@@ -420,7 +439,7 @@ class MockB3IQGateway:
                     json={"error": {"code": "model_unavailable", "message": "Inference node overloaded"}},
                 )
             assert body is not None
-            assert body["model"] == "b3iq/default"
+            assert body["model"] == "b3os/default"
             assert request.headers.get("authorization") == "Bearer in-sandbox"
             schema_name = ((body.get("response_format") or {}).get("json_schema") or {}).get("name")
             if schema_name == "launch_research_plan":
@@ -441,7 +460,7 @@ class MockB3IQGateway:
                 200,
                 json={
                     "id": "chatcmpl-test",
-                    "model": "b3iq/default",
+                    "model": "b3os/default",
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": content}}],
                     "usage": {"prompt_tokens": 410, "completion_tokens": 620, "total_tokens": 1030},
                 },
@@ -501,7 +520,7 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
     settings = Settings(
         b3iq_api_url="http://127.0.0.1:7700",
         b3iq_api_key="",  # Zero secrets: relies on in-sandbox grant auth
-        b3iq_model="b3iq/default",
+        b3iq_model="b3os/default",
         data_dir=tmp_path,
         demo_mode=False,
         video_poll_interval_s=0.05,
@@ -575,10 +594,12 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert len(kit["kit"]["x_thread"]) == 5
         assert len(kit["hn"]["stories"]) == 2
         assert kit["media"]["video"]["status"] == "succeeded"
-        assert kit["media"]["video"]["mp4_url"].startswith("./api/artifacts/art_mp4_")
-        assert kit["media"]["video"]["gif_url"].startswith("./api/artifacts/art_gif_")
-        assert kit["media"]["desktop_screenshot"]["url"].startswith("./api/artifacts/art_shot_1440x900_")
-        assert kit["media"]["mobile_screenshot"]["url"].startswith("./api/artifacts/art_shot_390x844_")
+        assert kit["media"]["video"]["mp4_url"] == "https://usercontent.b3os.org/a/art_mp4/video.mp4"
+        assert kit["media"]["video"]["proxy_mp4_url"].startswith("./api/artifacts/art_mp4_")
+        assert kit["media"]["video"]["gif_url"] == "https://usercontent.b3os.org/a/art_gif/video.gif"
+        assert kit["media"]["desktop_screenshot"]["url"].startswith("https://usercontent.b3os.org/a/art_shot_1440x900_")
+        assert kit["media"]["desktop_screenshot"]["artifact_id"].startswith("art_shot_1440x900_")
+        assert kit["media"]["mobile_screenshot"]["url"].startswith("https://usercontent.b3os.org/a/art_shot_390x844_")
         assert kit["hygiene"]["score"] == 100
 
         # Verify exact B3IQ gateway calls & zero-secret in-sandbox auth
@@ -590,8 +611,12 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert ("GET", "/v1/render/videos/vid_01m5t4yg394wegr3j4y01qb363") in called_paths
         assert ("POST", "/v1/infer/chat/completions") in called_paths
 
-        # Artifact proxy with MP4 HTTP Range request (206 Partial Content)
-        mp4_path = kit["media"]["video"]["mp4_url"].removeprefix(".")
+        # Artifact endpoint refreshes signed usercontent URL (307) and supports HTTP Range proxy (206)
+        mp4_path = kit["media"]["video"]["proxy_mp4_url"].removeprefix(".")
+        refreshed = tc.get(mp4_path, follow_redirects=False)
+        assert refreshed.status_code == 307
+        assert refreshed.headers["location"].startswith("https://usercontent.b3os.org/a/art_mp4_")
+
         ranged = tc.get(mp4_path, headers={"Range": "bytes=0-15"})
         assert ranged.status_code == 206
         assert ranged.headers["content-type"] == "video/mp4"

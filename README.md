@@ -1,6 +1,12 @@
 # b3-launch-director
 
-[![Deploy on B3IQ](https://b3iq.org/button.svg)](https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-launch-director)
+<a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-launch-director">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
+    <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg">
+  </picture>
+</a>
 
 Paste a product URL or GitHub repository. Launch Director scrapes the live page, searches Hacker News for competing launches, records a goal-planned MP4/GIF demo video plus desktop and mobile screenshots, and drafts channel-ready launch copy. Every call runs through the local B3IQ gateway (`http://127.0.0.1:7700`) with zero external API keys.
 
@@ -27,7 +33,7 @@ Runtime network egress is set to `deny` in `b3iq.yaml`. The Python service talks
 | Hacker News recon | `POST /v1/actions/call` (`io.b3os/hacker-news/search@1`) | Pulls competitor discussions and Show HN launches without credentials. |
 | Screenshots | `POST /v1/render/screenshots` | Captures 1440×900 desktop and 390×844 mobile PNG frames. |
 | Demo video | `POST /v1/render/videos` + `GET /v1/render/videos/{id}` | Plans browser beats from a goal prompt and encodes MP4, GIF, and poster artifacts. |
-| Copy synthesis | `POST /v1/infer/chat/completions` (`b3iq/default`) | Produces structured JSON drafts, competitor matrix, and launch checklist. |
+| Copy synthesis | `POST /v1/infer/chat/completions` (`b3os/default`) | Produces structured JSON drafts, competitor matrix, and launch checklist. |
 | Storage | Volume `kits` (`/data/launch_director.db`) | Persists kits, SSE event logs, OG SVGs, and interactive checklist state in SQLite. |
 
 ## API endpoints

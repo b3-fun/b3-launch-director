@@ -507,6 +507,7 @@ a:hover {
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   text-decoration: none;
+  white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
   box-shadow: var(--shadow-btn);
 }

@@ -7,6 +7,7 @@
     activeKit: null,
     activeReel: "video",
     eventSource: null,
+    pollTimer: null,
     filterQuery: "",
     stageStates: {
       scrape: "idle",
@@ -312,7 +313,7 @@
       const data = await res.json();
       healthDot.dataset.state = data.ok ? "ok" : "error";
       healthLabel.textContent = data.demo_mode ? "Demo mode (offline)" : "B3IQ gateway ready";
-      runtimeMeta.textContent = `${data.model || "b3iq/default"} · SQLite ${data.db || "ok"}`;
+      runtimeMeta.textContent = `${data.model || "b3os/default"} · SQLite ${data.db || "ok"}`;
     } catch {
       healthDot.dataset.state = "error";
       healthLabel.textContent = "Service unreachable";
@@ -498,6 +499,10 @@
       state.eventSource.close();
       state.eventSource = null;
     }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
   }
 
   function resetTimeline() {
@@ -593,11 +598,40 @@
     }
 
     es.onerror = () => {
-      // Browser auto-reconnects unless stream closed cleanly; refresh state if completed
-      if (es.readyState === EventSource.CLOSED) {
+      // Browser auto-reconnects unless stream closed cleanly; polling fallback keeps progress live
+      if (es.readyState === EventSource.CLOSED && state.activeKit && ["completed", "failed"].includes(state.activeKit.status)) {
         stopStream();
       }
     };
+
+    // Lightweight polling fallback so live runs never stall behind buffering proxies
+    state.pollTimer = setInterval(async () => {
+      if (!state.activeKit || state.activeKit.id !== kitId) {
+        stopStream();
+        return;
+      }
+      try {
+        const res = await fetch(`./api/kits/${encodeURIComponent(kitId)}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const fresh = await res.json();
+        if (!state.activeKit || state.activeKit.id !== kitId) return;
+        if (fresh.progress_pct != null) {
+          updateProgress(fresh.progress_pct, timelineStatusLine.textContent);
+        }
+        if (fresh.status === "completed" || fresh.status === "failed") {
+          for (const k of Object.keys(state.stageStates)) {
+            if (fresh.status === "completed") state.stageStates[k] = "done";
+          }
+          applyStageStyles();
+          stopStream();
+          state.activeKit = fresh;
+          renderKitWorkspace(fresh, { keepTimeline: true });
+          await loadHistory();
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 2500);
   }
 
   // ── Load & Render Full Kit ────────────────────────────────────────────────
@@ -769,10 +803,18 @@
       if (video.mp4_url) {
         const posterAttr = video.poster_url ? ` poster="${escapeHtml(video.poster_url)}"` : "";
         reelStage.innerHTML = `
-          <video controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(video.mp4_url)}">
+          <video id="reel-video-el" controls playsinline preload="metadata"${posterAttr} src="${escapeHtml(video.mp4_url)}">
             Your browser does not support inline MP4 playback.
           </video>
         `;
+        const vidEl = document.getElementById("reel-video-el");
+        if (vidEl && video.proxy_mp4_url && video.proxy_mp4_url !== video.mp4_url) {
+          vidEl.addEventListener("error", () => {
+            if (vidEl.dataset.fallbackApplied) return;
+            vidEl.dataset.fallbackApplied = "1";
+            vidEl.src = video.proxy_mp4_url;
+          });
+        }
       } else if (video.poster_url) {
         reelStage.innerHTML = `<img src="${escapeHtml(video.poster_url)}" alt="Demo video poster frame">`;
       } else {
@@ -824,7 +866,15 @@
 
     if (state.activeReel === "desktop") {
       if (desktop.url) {
-        reelStage.innerHTML = `<img src="${escapeHtml(desktop.url)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}">`;
+        reelStage.innerHTML = `<img id="reel-desktop-img" src="${escapeHtml(desktop.url)}" alt="Desktop 1440px screenshot of ${escapeHtml(kit.product_name)}">`;
+        const imgEl = document.getElementById("reel-desktop-img");
+        if (imgEl && desktop.proxy_url && desktop.proxy_url !== desktop.url) {
+          imgEl.addEventListener("error", () => {
+            if (imgEl.dataset.fallbackApplied) return;
+            imgEl.dataset.fallbackApplied = "1";
+            imgEl.src = desktop.proxy_url;
+          });
+        }
       } else {
         reelStage.innerHTML = `<div class="reel-empty">Desktop screenshot unavailable (${escapeHtml(desktop.error?.message || desktop.status || "none")}).</div>`;
       }
@@ -839,7 +889,15 @@
 
     if (state.activeReel === "mobile") {
       if (mobile.url) {
-        reelStage.innerHTML = `<img class="mobile-frame" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}">`;
+        reelStage.innerHTML = `<img id="reel-mobile-img" class="mobile-frame" src="${escapeHtml(mobile.url)}" alt="Mobile 390px screenshot of ${escapeHtml(kit.product_name)}">`;
+        const imgEl = document.getElementById("reel-mobile-img");
+        if (imgEl && mobile.proxy_url && mobile.proxy_url !== mobile.url) {
+          imgEl.addEventListener("error", () => {
+            if (imgEl.dataset.fallbackApplied) return;
+            imgEl.dataset.fallbackApplied = "1";
+            imgEl.src = mobile.proxy_url;
+          });
+        }
       } else {
         reelStage.innerHTML = `<div class="reel-empty">Mobile screenshot unavailable (${escapeHtml(mobile.error?.message || mobile.status || "none")}).</div>`;
       }
@@ -1042,7 +1100,8 @@
   async function init() {
     await Promise.all([loadHealth(), loadHistory()]);
     if (state.kits.length > 0) {
-      await openKit(state.kits[0].id);
+      const preferred = state.kits.find((k) => k.status === "completed") || state.kits[0];
+      await openKit(preferred.id);
     } else {
       showNewKitLauncher();
     }

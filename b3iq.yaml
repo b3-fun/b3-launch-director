@@ -1,10 +1,10 @@
 version: 1
-name: b3-launch-director
+name: launch-director
 description: Autonomous URL-to-Launch-Kit director on B3IQ inference, Browsers/Vision, Render MP4/GIF demo recording, keyless Hacker News recon, and SQLite volume storage with zero external API keys.
 
 infer:
   models:
-    - id: b3iq/default
+    - id: b3os/default
       kind: chat
 
 actions:
@@ -43,7 +43,7 @@ services:
         path: /data
     env:
       DATA_DIR: /data
-      B3IQ_MODEL: b3iq/default
+      B3IQ_MODEL: b3os/default
       PYTHONUNBUFFERED: "1"
     ports:
       - port: 8000
@@ -56,7 +56,7 @@ services:
     vcpu: 2
     memory_mib: 2048
     uses:
-      - model/b3iq/default
+      - model/b3os/default
       - vision
       - render
       - pack/io.b3os/hacker-news

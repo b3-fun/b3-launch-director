@@ -19,7 +19,7 @@ class Settings:
     app_name: str = "b3-launch-director"
     b3iq_api_url: str = "http://127.0.0.1:7700"
     b3iq_api_key: str = ""
-    b3iq_model: str = "b3iq/default"
+    b3iq_model: str = "b3os/default"
     data_dir: Path = Path("./data")
     demo_mode: bool = False
     http_timeout_s: float = 90.0
@@ -34,7 +34,7 @@ class Settings:
     def from_env(cls) -> "Settings":
         api_url = (os.getenv("B3IQ_API_URL") or "http://127.0.0.1:7700").strip().rstrip("/")
         api_key = (os.getenv("B3IQ_API_KEY") or "").strip()
-        model = (os.getenv("B3IQ_MODEL") or "b3iq/default").strip() or "b3iq/default"
+        model = (os.getenv("B3IQ_MODEL") or "b3os/default").strip() or "b3os/default"
         data_dir = Path((os.getenv("DATA_DIR") or "./data").strip())
         demo_mode = _env_bool("DEMO_MODE", False)
         timeout_s = float(os.getenv("HTTP_TIMEOUT_S") or "90")

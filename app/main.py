@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
 from app import __version__
 from app.b3iq_client import B3IQAPIError, B3IQClient, DemoB3IQClient
@@ -315,8 +315,17 @@ def create_app(
         if not SAFE_ARTIFACT_ID.match(artifact_id) or not SAFE_FILENAME.match(filename):
             raise HTTPException(status_code=400, detail="Invalid artifact identifier or filename")
         range_header = request.headers.get("range")
+        api_client = _client(request)
+        if not range_header:
+            refreshed_url = await api_client.get_render_artifact_url(artifact_id)
+            if refreshed_url:
+                return RedirectResponse(
+                    url=refreshed_url,
+                    status_code=307,
+                    headers={"Cache-Control": "private, no-cache"},
+                )
         try:
-            upstream = await _client(request).fetch_render_artifact(
+            upstream = await api_client.fetch_render_artifact(
                 artifact_id,
                 filename,
                 range_header=range_header,
