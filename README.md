@@ -1,15 +1,15 @@
-# Launch Director
+<p align="center">
+  <img src="./assets/hero-banner.png" alt="Launch Director on B3IQ" width="880" />
+</p>
 
-**Zero-key launch war room built on B3IQ.** Paste any live product URL or GitHub repo — Launch Director scrapes the site with Vision, runs live Hacker News competitor recon, records a B3IQ Render MP4/GIF product tour + desktop/mobile captures, drafts Show HN / X / Product Hunt / LinkedIn copy with cliché hygiene checks, and renders a 1200×630 SVG Open Graph card.
-
-<p>
+<p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-launch-director">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
       <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
     </picture>
-  </a>&nbsp;
+  </a>&nbsp;&nbsp;
   <a href="https://launch-director.b3iq.app">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./assets/try-live-demo-dark.svg">
@@ -19,62 +19,81 @@
   </a>
 </p>
 
-> **Try it live:** [launch-director.b3iq.app](https://launch-director.b3iq.app) · **Browse all templates:** [b3iq.org/platform/templates](https://b3iq.org/platform/templates)
+<p align="center">
+  <a href="https://launch-director.b3iq.app"><b>Live App</b></a> &middot;
+  <a href="#live-walkthrough">Demo</a> &middot;
+  <a href="#architecture">Architecture</a> &middot;
+  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
+  <a href="#quickstart">Quickstart</a> &middot;
+  <a href="https://b3iq.org/platform/templates">All Templates</a>
+</p>
 
-![Launch Director live on B3IQ](./assets/preview.png)
+Paste a live product URL or GitHub repo to scrape positioning with Vision, check competing Show HN launches, record a goal-driven MP4/GIF product tour, and draft channel copy with a 1200×630 SVG Open Graph card. The entire service runs with `egress: deny` over B3IQ's local loopback bus.
 
-### Live Walkthrough (Captured with B3IQ Render)
+<p align="center">
+  <img src="./assets/preview.png" alt="Launch Director live on B3IQ" width="880" />
+</p>
 
-![Launch Director animated demo on launch-director.b3iq.app](./assets/demo.gif)
+## Live Walkthrough
 
----
+<p align="center">
+  <img src="./assets/demo.gif" alt="Launch Director animated walkthrough on launch-director.b3iq.app" width="880" />
+</p>
 
-### Architecture
+<p align="center"><em>Generating a full launch kit, MP4 tour, and OG card from a single URL on launch-director.b3iq.app.</em></p>
 
-![Launch Director B3IQ Architecture](./assets/architecture.svg)
+## Architecture
 
-| B3IQ Primitive | Role in Launch Director | Keys Needed |
-| :--- | :--- | :--- |
-| **B3IQ Render (`videos` + `screenshots`)** | Goal-planned MP4/GIF product demo video + 1440×900 desktop & 390×844 mobile PNGs | None |
-| **Vision (`scrape`)** | Extracts live product positioning, headings, and links from the target URL | None |
-| **Action Packs (`hacker-news`)** | Searches HN & `Show HN` threads for real competing launches and engagement | None |
-| **Platform Inference (`b3os/default`)** | Generates length-checked channel drafts, competitor matrix, and launch checklist | None |
-| **SQLite Volume (`2 GiB`)** | Persists launch kits, checklist state, OG SVGs, and SSE event replay at `/data` | None |
+<p align="center">
+  <img src="./assets/architecture.png" alt="Launch Director B3IQ architecture" width="880" />
+</p>
 
----
+<p align="center"><em>Service executes under egress: deny, routing scraping, Render video, HN recon, and inference through 127.0.0.1:7700.</em></p>
 
 ## B3IQ vs. DIY Stack
 
-![B3IQ vs. DIY Stack — Launch Director](./assets/stack-comparison.svg)
+<p align="center">
+  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Launch Director" width="880" />
+</p>
+
+<p align="center"><em>Right-sized 512 MiB B3IQ service with Qwen 3.5 9B FP8 token parity (Dec 2026 list prices; solo hobby free tiers differ). Methodology and raw JSON in [b3-fun/b3-platform-benchmarks](https://github.com/b3-fun/b3-platform-benchmarks).</em></p>
+
+<details>
+<summary><strong>View full 3-tier cost breakdown (Solo / Team / Scale)</strong></summary>
+
+<br/>
 
 | Stack | Vendors | External Keys | Solo (100/mo) | Team (1,000/mo · 4 devs) | Scale (10,000/mo · 5 devs) |
 | :--- | :---: | :---: | ---: | ---: | ---: |
-| **B3IQ Platform** (`512 MiB` service · `b3iq.yaml`) | **1** | **0** | `$21.35` | `$162.62` | `$600.35` |
-| **Vercel** + Turso + Browserless + Remotion + AWS Lambda/S3 + OpenRouter | 6 | 5 | `$1.21` | `$246.05` | `$489.50` |
-| **Railway** + Browserless + Remotion + AWS Lambda/S3 + OpenRouter | 5 | 4 | `$6.21` | **`$157.05`** | **`$380.50`** |
+| **B3IQ Platform** (`512 MiB` · `b3iq.yaml`) | **1** | **0** | `$21.35` | **`$162.62`** | `$600.35` |
+| **Vercel + Turso + Browserless + Remotion + AWS Lambda/S3 + OpenRouter** | 6 | 5 | `$1.21` | `$246.05` | `$489.50` |
+| **Railway + Browserless + Remotion + AWS Lambda/S3 + OpenRouter** | 5 | 4 | `$6.21` | `$157.05` | `$380.50` |
 
-<sub>Right-sized 512 MiB B3IQ service; Qwen 3.5 9B FP8 token parity across stacks; Dec 2026 list prices. Solo reflects hobby free tiers. Full methodology, raw latency JSON, and reproducible harnesses in [b3-fun/b3-platform-benchmarks](https://github.com/b3-fun/b3-platform-benchmarks).</sub>
+</details>
 
----
-
-### Quickstart
+## Quickstart
 
 ```bash
 # Deploy directly from GitHub on B3IQ (zero secrets required)
 npx b3iq deploy https://github.com/b3-fun/b3-launch-director
 
-# Or run locally with tests
+# Local tests & offline demo
 uv run --with fastapi --with uvicorn --with httpx --with pytest pytest -v
 DEMO_MODE=1 uv run --with-requirements requirements.txt uvicorn app.main:app --port 8000
 ```
 
 <details>
-<summary><strong>API, Exports & Evals</strong></summary>
+<summary><strong>Endpoints, exports & CI evals</strong></summary>
 
-- **Zero-egress isolation:** Service runs with `egress: deny` — all scraping, HN actions, Render video/screenshots, and inference route through `http://127.0.0.1:7700`.
-- **Endpoints:** `GET /healthz`, `POST /api/kits`, `GET /api/kits/{id}/stream` (SSE), `PATCH /api/kits/{id}/checklist`, `GET /api/kits/{id}/og.svg`, `GET /api/kits/{id}/export.{md,zip}`, `GET /api/artifacts/{id}/{name}` (Range-proxied MP4/PNG), `POST /api/eval`.
-- **CI Evals:** `b3iq.yaml` wires `evals/cases.jsonl` against `evals/launch-kit.schema.json` and `evals/rubric.md`.
+<br/>
+
+- **Outputs:** Goal-planned MP4/GIF demo video, `1440×900` desktop and `390×844` mobile PNGs, length-checked HN/X/PH/LinkedIn copy, competitor matrix, and `1200×630` SVG OG card.
+- **Endpoints:** `GET /healthz`, `POST /api/kits`, `GET /api/kits/{id}/stream` (SSE), `PATCH /api/kits/{id}/checklist`, `GET /api/kits/{id}/og.svg`, `GET /api/kits/{id}/export.{md,zip}`, `GET /api/artifacts/{id}/{name}`, `POST /api/eval`.
+- **Honest cost note:** For heavy MP4 rendering (3,000+ min/mo), DIY Remotion on AWS Lambda can undercut managed Render; B3IQ trades raw render margin for zero key wiring across 5–6 vendors.
+- **CI evals:** `b3iq.yaml` validates `evals/cases.jsonl` against `evals/launch-kit.schema.json` and `evals/rubric.md`.
 
 </details>
 
-Apache-2.0 · Built with [B3IQ](https://b3iq.org)
+---
+
+Apache-2.0 · Built on [B3IQ](https://b3iq.org) · [Browse all templates](https://b3iq.org/platform/templates)
