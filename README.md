@@ -78,7 +78,7 @@ Paste a live product URL or GitHub repo to scrape positioning with Vision, check
 npx b3iq deploy https://github.com/b3-fun/b3-launch-director
 
 # Local tests & offline demo
-uv run --with fastapi --with uvicorn --with httpx --with pytest pytest -v
+uv run --with-requirements requirements.txt --with pytest pytest -v
 DEMO_MODE=1 uv run --with-requirements requirements.txt uvicorn app.main:app --port 8000
 ```
 
