@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
@@ -13,10 +14,11 @@ from typing import Any
 
 import httpx
 import pytest
+from b3iq import AsyncB3IQ
 from fastapi.testclient import TestClient
 
 from app.b3iq_client import B3IQAPIError, B3IQClient
-from app.config import Settings, is_placeholder_api_key, resolve_api_key
+from app.config import Settings
 from app.db import KitStore
 from app.director import audit_copy_hygiene, build_hn_fallback_queries, infer_product_name
 from app.main import create_app
@@ -160,6 +162,31 @@ def _sample_synthesis_payload() -> dict[str, Any]:
     }
 
 
+def _client(settings: Settings, api: Any, *, max_retries: int = 3) -> B3IQClient:
+    """The app's client on a mock API: the SDK sends every call to `api`, as it would from inside the service."""
+    transport = api if isinstance(api, httpx.AsyncBaseTransport) else httpx.MockTransport(api)
+    http = httpx.AsyncClient(transport=transport)
+    sdk = AsyncB3IQ(node_url="http://b3iq.test", api_key=None, http_client=http, max_retries=max_retries)
+    return B3IQClient(settings, sdk=sdk)
+
+
+def _problem(status: int, code: str, detail: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
+    """An error as the API sends it: an RFC 9457 problem."""
+    return httpx.Response(
+        status,
+        headers={"content-type": "application/problem+json", **(headers or {})},
+        content=json.dumps(
+            {
+                "type": f"https://docs.b3iq.org/errors#{code}",
+                "title": code.replace("_", " ").capitalize(),
+                "status": status,
+                "code": code,
+                "detail": detail,
+            }
+        ),
+    )
+
+
 class MockB3IQGateway:
     """In-memory mock implementing the exact verified B3IQ OpenAPI v1 routes."""
 
@@ -193,10 +220,7 @@ class MockB3IQGateway:
         # 1. B3IQ Vision Scrape
         if request.method == "POST" and path == "/v1/vision/scrape":
             if self.fail_scrape:
-                return httpx.Response(
-                    502,
-                    json={"error": {"code": "scrape_failed", "message": "Target returned 502 upstream"}},
-                )
+                return _problem(502, "scrape_failed", "Target returned 502 upstream")
             assert body is not None
             assert body["formats"] == ["markdown", "links"]
             return httpx.Response(
@@ -456,7 +480,7 @@ class MockB3IQGateway:
                 )
             assert body is not None
             assert body["model"] == "b3os/default"
-            assert request.headers.get("authorization") == "Bearer in-sandbox"
+            assert request.headers.get("authorization") is None
             schema_name = ((body.get("response_format") or {}).get("json_schema") or {}).get("name")
             if schema_name == "launch_research_plan":
                 content = json.dumps(
@@ -482,7 +506,7 @@ class MockB3IQGateway:
                 },
             )
 
-        return httpx.Response(404, json={"error": {"code": "not_found", "message": f"Unhandled mock route {path}"}})
+        return _problem(404, "route_not_found", f"Unhandled mock route {path}")
 
 
 # ── Unit Tests ───────────────────────────────────────────────────────────────
@@ -534,20 +558,13 @@ def test_copy_hygiene_auditor_flags_cliches_and_passes_clean_copy() -> None:
 def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path: Path) -> None:
     gateway = MockB3IQGateway()
     settings = Settings(
-        b3iq_api_url="http://127.0.0.1:7700",
-        b3iq_api_key="",  # Zero secrets: relies on in-sandbox grant auth
         b3iq_model="b3os/default",
         data_dir=tmp_path,
         demo_mode=False,
         video_poll_interval_s=0.05,
         video_poll_timeout_s=10.0,
     )
-    http_client = httpx.AsyncClient(
-        base_url=settings.b3iq_api_url,
-        transport=httpx.MockTransport(gateway.handler),
-    )
-    b3_client = B3IQClient(settings, http_client=http_client)
-    app = create_app(settings, client=b3_client)
+    app = create_app(settings, client=_client(settings, gateway.handler))
 
     with TestClient(app) as tc:
         # Health & static UI hygiene
@@ -632,7 +649,8 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
         assert kit["media"]["mobile_screenshot"]["url"].startswith("./api/artifacts/art_shot_390x844_")
         assert kit["hygiene"]["score"] == 100
 
-        # Verify exact B3IQ gateway calls & zero-secret in-sandbox auth
+        # Verify exact B3IQ gateway calls, sent with no key as from inside the service
+        assert all(c["auth"] is None for c in gateway.calls)
         called_paths = {(c["method"], c["path"]) for c in gateway.calls}
         assert ("POST", "/v1/vision/scrape") in called_paths
         assert ("POST", "/v1/actions/call") in called_paths
@@ -709,19 +727,8 @@ def test_full_launch_director_pipeline_sse_sqlite_artifacts_and_exports(tmp_path
 
 def test_upstream_failure_surfaces_honest_structured_error_without_faking(tmp_path: Path) -> None:
     gateway = MockB3IQGateway(fail_scrape=True, fail_infer=True)
-    settings = Settings(
-        b3iq_api_url="http://127.0.0.1:7700",
-        b3iq_api_key="",
-        data_dir=tmp_path,
-        demo_mode=False,
-        retry_base_delay_s=0.01,
-        retry_max_delay_s=0.02,
-    )
-    http_client = httpx.AsyncClient(
-        base_url=settings.b3iq_api_url,
-        transport=httpx.MockTransport(gateway.handler),
-    )
-    app = create_app(settings, client=B3IQClient(settings, http_client=http_client))
+    settings = Settings(data_dir=tmp_path, demo_mode=False)
+    app = create_app(settings, client=_client(settings, gateway.handler))
 
     with TestClient(app) as tc:
         created = tc.post("/api/kits", json={"url": "https://broken.example.test", "record_video": False})
@@ -779,18 +786,11 @@ def test_partial_render_failure_keeps_copy_and_records_warning(tmp_path: Path) -
 
     def handler_with_video_failure(request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and request.url.path == "/v1/render/videos":
-            return httpx.Response(
-                422,
-                json={"error": {"code": "render_blocked", "message": "Target blocked automated video capture"}},
-            )
+            return _problem(422, "render_blocked", "Target blocked automated video capture")
         return gateway.handler(request)
 
     settings = Settings(data_dir=tmp_path, demo_mode=False, video_poll_interval_s=0.05)
-    http_client = httpx.AsyncClient(
-        base_url=settings.b3iq_api_url,
-        transport=httpx.MockTransport(handler_with_video_failure),
-    )
-    app = create_app(settings, client=B3IQClient(settings, http_client=http_client))
+    app = create_app(settings, client=_client(settings, handler_with_video_failure))
 
     with TestClient(app) as tc:
         created = tc.post("/api/kits", json={"url": "https://pgbranch.example.test", "record_video": True})
@@ -942,11 +942,7 @@ def test_hn_recon_falls_back_to_category_keywords_when_brand_returns_zero(tmp_pa
     assert all("b3iq" not in q.lower() for q in fallback_list)
 
     settings = Settings(data_dir=tmp_path, demo_mode=False, video_poll_interval_s=0.05)
-    http_client = httpx.AsyncClient(
-        base_url=settings.b3iq_api_url,
-        transport=httpx.MockTransport(handler_with_narrow_hn_misses),
-    )
-    app = create_app(settings, client=B3IQClient(settings, http_client=http_client))
+    app = create_app(settings, client=_client(settings, handler_with_narrow_hn_misses))
 
     with TestClient(app) as tc:
         created = tc.post("/api/kits", json={"url": "https://b3iq.org", "record_video": False})
@@ -963,135 +959,79 @@ def test_hn_recon_falls_back_to_category_keywords_when_brand_returns_zero(tmp_pa
         assert len(hn_queries_seen) > 2
 
 
-@pytest.mark.asyncio
-async def test_b3iq_client_retries_429_and_503_with_retry_after_cap_and_no_4xx_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sleep_delays: list[float] = []
+def test_b3iq_client_retries_a_busy_api_and_reports_the_api_error() -> None:
+    async def run() -> None:
+        settings = Settings(retry_max_retries=3)
 
-    async def fake_sleep(delay: float) -> None:
-        sleep_delays.append(delay)
+        # A 429 and a 503 that say the request did no work are retried by the SDK until the call succeeds.
+        attempts = 0
 
-    monkeypatch.setattr("app.b3iq_client.asyncio.sleep", fake_sleep)
+        def busy_then_ok(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return _problem(429, "concurrency_limited", "Too many concurrent renders", headers={"Retry-After": "0"})
+            if attempts == 2:
+                return _problem(503, "node_unavailable", "Render node restarting", headers={"Retry-After": "0"})
+            return httpx.Response(200, json={"object": "scrape", "url": "https://example.com", "markdown": "ok"})
 
-    # 1. Succeeds after 3 retries (429 with Retry-After > 5s capped at 5s, 503 with Retry-After=1, 429 backoff)
-    attempts = {"n": 0}
-
-    def retry_handler(request: httpx.Request) -> httpx.Response:
-        attempts["n"] += 1
-        if attempts["n"] == 1:
-            return httpx.Response(
-                429,
-                headers={"Retry-After": "30"},
-                json={"error": {"code": "concurrency_limited", "message": "Too many concurrent renders"}},
-            )
-        if attempts["n"] == 2:
-            return httpx.Response(
-                503,
-                headers={"Retry-After": "1"},
-                json={"error": {"code": "node_unavailable", "message": "Render node restarting"}},
-            )
-        if attempts["n"] == 3:
-            return httpx.Response(
-                429,
-                json={"error": {"code": "concurrency_limited", "message": "Rate limited"}},
-            )
-        return httpx.Response(200, json={"object": "scrape", "url": "https://example.com", "markdown": "ok"})
-
-    settings = Settings(retry_max_retries=3, retry_base_delay_s=0.25, retry_max_delay_s=5.0)
-    http_client = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(retry_handler))
-    client = B3IQClient(settings, http_client=http_client)
-    try:
-        payload, _ = await client.vision_scrape("https://example.com")
-        assert payload["markdown"] == "ok"
-        assert attempts["n"] == 4
-        assert sleep_delays[0] == 5.0  # Retry-After: 30 capped at 5.0s
-        assert sleep_delays[1] == 1.0  # Retry-After: 1 respected
-        assert sleep_delays[2] == pytest.approx(1.0)  # 0.25 * 2**2 = 1.0s
-    finally:
-        await http_client.aclose()
-
-    # 2. Retry exhaustion on persistent 429 raises B3IQAPIError after 1 + 3 = 4 attempts
-    sleep_delays.clear()
-    exhaust_calls = {"n": 0}
-
-    def always_429(request: httpx.Request) -> httpx.Response:
-        exhaust_calls["n"] += 1
-        return httpx.Response(
-            429,
-            headers={"Retry-After": "12"},
-            json={"error": {"code": "concurrency_limited", "message": "Still rate limited"}},
-        )
-
-    hc_429 = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(always_429))
-    c_429 = B3IQClient(settings, http_client=hc_429)
-    try:
-        with pytest.raises(B3IQAPIError) as exc_429:
-            await c_429.vision_scrape("https://example.com")
-        assert exc_429.value.status_code == 429
-        assert exc_429.value.code == "concurrency_limited"
-        assert exhaust_calls["n"] == 4
-        assert sleep_delays == [5.0, 5.0, 5.0]
-    finally:
-        await hc_429.aclose()
-
-    # 3. Never retries 400 / 401 / 403 / 404
-    for status_code in (400, 401, 403, 404):
-        sleep_delays.clear()
-        calls = {"n": 0}
-
-        def non_retry_handler(request: httpx.Request, code: int = status_code) -> httpx.Response:
-            calls["n"] += 1
-            return httpx.Response(code, json={"error": {"code": f"err_{code}", "message": "Client error"}})
-
-        hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=httpx.MockTransport(non_retry_handler))
-        c = B3IQClient(settings, http_client=hc)
+        client = _client(settings, busy_then_ok)
         try:
-            with pytest.raises(B3IQAPIError) as exc_info:
-                await c.vision_scrape("https://example.com")
-            assert exc_info.value.status_code == status_code
-            assert calls["n"] == 1
-            assert sleep_delays == []
+            payload, _ = await client.vision_scrape("https://example.com")
+            assert payload["markdown"] == "ok"
+            assert attempts == 3
         finally:
-            await hc.aclose()
+            await client.aclose()
+
+        # A 429 that never clears is raised after the first attempt and the configured retries.
+        attempts = 0
+
+        def always_busy(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return _problem(429, "concurrency_limited", "Still rate limited", headers={"Retry-After": "0"})
+
+        client = _client(settings, always_busy, max_retries=settings.retry_max_retries)
+        try:
+            with pytest.raises(B3IQAPIError) as busy:
+                await client.vision_scrape("https://example.com")
+            assert (busy.value.status_code, busy.value.code) == (429, "concurrency_limited")
+            assert (busy.value.stage, busy.value.endpoint) == ("scrape", "/v1/vision/scrape")
+            assert attempts == 4
+        finally:
+            await client.aclose()
+
+        # An error the API returns reaches the app with its status, code and detail, without a retry on 4xx.
+        for status_code, code in ((400, "invalid_request"), (401, "unauthorized"), (403, "forbidden"), (404, "route_not_found")):
+            attempts = 0
+
+            def refuse(request: httpx.Request, status_code: int = status_code, code: str = code) -> httpx.Response:
+                nonlocal attempts
+                attempts += 1
+                return _problem(status_code, code, "Client error")
+
+            client = _client(settings, refuse)
+            try:
+                with pytest.raises(B3IQAPIError) as refused:
+                    await client.vision_scrape("https://example.com")
+                assert (refused.value.status_code, refused.value.code, refused.value.detail) == (status_code, code, "Client error")
+                assert attempts == 1
+            finally:
+                await client.aclose()
+
+    asyncio.run(run())
 
 
-def test_placeholder_api_keys_filtered_and_b3os_api_key_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    for placeholder in (
-        "",
-        "in-sandbox",
-        "your-b3iq-api-key-here",
-        "replace-me",
-        "changeme",
-        "YOUR_API_KEY",
-        "<your-key>",
-    ):
-        assert is_placeholder_api_key(placeholder) is True
-
-    assert is_placeholder_api_key("b3_live_real_secret_key_99") is False
-    assert resolve_api_key("your-b3iq-api-key-here", "b3os_fallback_real_key") == "b3os_fallback_real_key"
-    assert resolve_api_key("replace-me", "changeme") == ""
-
-    # Env resolution checks B3OS_API_KEY fallback when B3IQ_API_KEY is placeholder
-    monkeypatch.setenv("B3IQ_API_KEY", "your-b3iq-api-key-here")
-    monkeypatch.setenv("B3OS_API_KEY", "b3os_env_secret_123")
-    cfg = Settings.from_env()
-    assert cfg.b3iq_api_key == "b3os_env_secret_123"
-
-    # Client strips placeholder key on non-infer endpoints, uses Bearer in-sandbox on infer endpoints
-    placeholder_cfg = Settings(b3iq_api_key="your-b3iq-api-key-here")
-    client = B3IQClient(placeholder_cfg)
-    assert "Authorization" not in client._headers(for_infer=False)
-    assert client._headers(for_infer=True)["Authorization"] == "Bearer in-sandbox"
-
-    real_cfg = Settings(b3iq_api_key="b3_live_123")
-    real_client = B3IQClient(real_cfg)
-    assert real_client._headers(for_infer=False)["Authorization"] == "Bearer b3_live_123"
-    assert real_client._headers(for_infer=True)["Authorization"] == "Bearer b3_live_123"
+def test_the_app_reaches_b3iq_only_through_the_sdk() -> None:
+    for module in sorted((Path(__file__).resolve().parent.parent / "app").glob("*.py")):
+        code = module.read_text(encoding="utf-8")
+        for library in ("httpx", "requests", "aiohttp", "urllib.request"):
+            assert not re.search(rf"^\s*(import|from) {re.escape(library)}\b", code, re.M), (
+                f"app/{module.name} imports {library}: call B3IQ through the b3iq SDK"
+            )
 
 
-@pytest.mark.asyncio
-async def test_screenshot_concurrency_semaphore_caps_inflight_at_two() -> None:
+def test_screenshot_concurrency_semaphore_caps_inflight_at_two() -> None:
     in_flight = 0
     max_seen = 0
 
@@ -1117,17 +1057,83 @@ async def test_screenshot_concurrency_semaphore_caps_inflight_at_two() -> None:
             finally:
                 in_flight -= 1
 
-    settings = Settings(retry_base_delay_s=0.01)
-    hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=AsyncSlowTransport())
-    client = B3IQClient(settings, http_client=hc)
-    try:
-        results = await asyncio.gather(
-            *(client.render_screenshot(f"https://example.com/{i}") for i in range(5))
-        )
-        assert len(results) == 5
-        assert max_seen == 2
-    finally:
-        await hc.aclose()
+    async def run() -> None:
+        client = _client(Settings(), AsyncSlowTransport())
+        try:
+            results = await asyncio.gather(
+                *(client.render_screenshot(f"https://example.com/{i}") for i in range(5))
+            )
+            assert len(results) == 5
+            assert max_seen == 2
+        finally:
+            await client.aclose()
+
+    asyncio.run(run())
+
+
+def test_artifact_bytes_are_read_through_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    art_id = "art_01m5t3nhzatn0b868d7pf7fh82"
+    signed_url = "https://usercontent.b3os.org/a/art-01m5t3nhzatn0b868d7pf7fh82/video.mp4?node=n1&exp=9999999999&sig=mock"
+    mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isomFAKE_MP4_STREAM_PAYLOAD"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.raw_path.decode()}")
+        if request.url.path == f"/v1/render/artifacts/{art_id}":
+            return httpx.Response(
+                200,
+                json={"id": art_id, "object": "artifact", "kind": "mp4", "content_type": "video/mp4", "url": signed_url},
+            )
+        if request.url.path == f"/v1/render/artifacts/{art_id}/content/video.mp4":
+            return httpx.Response(200, content=mp4, headers={"content-type": "video/mp4"})
+        return _problem(404, "artifact_not_found", "No such artifact")
+
+    async def run() -> None:
+        client = _client(Settings(), handler)
+        try:
+            assert await client.get_render_artifact_url(art_id) == signed_url
+
+            # The SDK reads the signed URL's bytes from the node and returns the whole file, Range or not.
+            got = await client.fetch_render_artifact(art_id, "video.mp4", range_header="bytes=0-15")
+            assert (got.status_code, got.content) == (200, mp4)
+            assert got.headers == {"content-type": "video/mp4", "content-length": str(len(mp4))}
+            assert seen[-1] == f"GET /v1/render/artifacts/{art_id}/content/video.mp4?node=n1&exp=9999999999&sig=mock"
+
+            # An artifact the API does not have has no URL, and its bytes fail with the API's error.
+            assert await client.get_render_artifact_url("art_missing") is None
+            with pytest.raises(B3IQAPIError) as missing:
+                await client.fetch_render_artifact("art_missing", "video.mp4")
+            assert (missing.value.stage, missing.value.status_code, missing.value.code) == (
+                "artifact_proxy",
+                404,
+                "artifact_not_found",
+            )
+
+            # A download that fails outside the API is reported as an unreachable upstream.
+            async def blocked(*args: Any, **kwargs: Any) -> None:
+                raise OSError("egress denied")
+
+            monkeypatch.setattr(type(client._b3iq.render), "fetch_artifact", blocked)
+            with pytest.raises(B3IQAPIError) as unreachable:
+                await client.fetch_render_artifact(art_id, "video.mp4")
+            assert (unreachable.value.status_code, unreachable.value.code) == (502, "upstream_unreachable")
+        finally:
+            await client.aclose()
+
+    asyncio.run(run())
+
+
+def test_artifact_proxy_answers_the_api_error_when_it_has_no_url_to_redirect_to(tmp_path: Path) -> None:
+    def no_render_read(request: httpx.Request) -> httpx.Response:
+        return _problem(403, "forbidden", "This credential cannot read artifacts")
+
+    settings = Settings(data_dir=tmp_path, demo_mode=False)
+    app = create_app(settings, client=_client(settings, no_render_read))
+    with TestClient(app) as tc:
+        resp = tc.get("/api/artifacts/art_01m5t3nhzatn0b868d7pf7fh82/video.mp4", headers={"Range": "bytes=0-15"})
+        assert resp.status_code == 403
+        error = resp.json()["error"]
+        assert (error["stage"], error["code"], error["status_code"]) == ("artifact_proxy", "forbidden", 403)
 
 
 def test_healthz_returns_503_when_db_fails_and_favicon_never_404(tmp_path: Path) -> None:
@@ -1203,9 +1209,8 @@ def test_delete_running_kit_cancels_active_task_without_fk_error(tmp_path: Path)
                 await asyncio.sleep(10.0)
             return httpx.Response(200, json={})
 
-    settings = Settings(data_dir=tmp_path, demo_mode=False, retry_base_delay_s=0.01)
-    hc = httpx.AsyncClient(base_url=settings.b3iq_api_url, transport=BlockingScrapeTransport())
-    app = create_app(settings, client=B3IQClient(settings, http_client=hc))
+    settings = Settings(data_dir=tmp_path, demo_mode=False)
+    app = create_app(settings, client=_client(settings, BlockingScrapeTransport()))
 
     with TestClient(app) as tc:
         created = tc.post("/api/kits", json={"url": "https://slow.example.test", "record_video": False})
